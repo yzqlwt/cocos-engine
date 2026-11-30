@@ -939,6 +939,11 @@ struct GLES3GPUMemoryTracker::Impl {
             atrace.pushCounter("CC_CPU_RssAnon_KB", static_cast<int64_t>(*prevProcSnap.rssAnonKb));
         }
         atrace.pushCounter("CC_CPU_NativeHookedLive_B", CPUMemDiag::getHookedLiveBytes());
+        const V8MemStatsSnapshot v8 = CPUMemDiag::getV8Stats();
+        if (v8.valid) {
+            atrace.pushCounter("CC_CPU_V8HeapUsed_B", static_cast<int64_t>(v8.usedHeapBytes));
+            atrace.pushCounter("CC_CPU_V8External_B", static_cast<int64_t>(v8.externalMemoryBytes));
+        }
     }
 
     struct EventFields {
@@ -1059,6 +1064,7 @@ struct GLES3GPUMemoryTracker::Impl {
         } else if (mappedDelta) {
             expanded = *mappedDelta > 0 || addedBlock ? "true" : "false";
         }
+        const auto v8 = CPUMemDiag::getV8Stats();
         const uint64_t logical = textureLogicalBytes + renderbufferLogicalBytes + bufferLogicalBytes;
         const auto logicalDelta = sampleDelta(logical, previousSampleLogicalBytes);
         const auto rssDelta = sampleDelta(cur.vmRssKb, prevProcSnap.vmRssKb);
@@ -1098,6 +1104,8 @@ struct GLES3GPUMemoryTracker::Impl {
               << ",\"cpu_hook_enabled\":" << (CPUMemDiag::isHookEnabled() ? "true" : "false")
               << ",\"cpu_hook_dropped\":" << CPUMemDiag::getDroppedAllocations()
               << ",\"hooked_live_b\":" << CPUMemDiag::getHookedLiveBytes()
+              << ",\"v8_heap_used_b\":" << jsonSample(v8.valid ? std::optional<uint64_t>{v8.usedHeapBytes} : std::nullopt)
+              << ",\"v8_external_b\":" << jsonSample(v8.valid ? std::optional<uint64_t>{v8.externalMemoryBytes} : std::nullopt)
               << ",\"resource_details_dropped\":" << droppedResourceDetails;
         const ccstd::string fields = extra.str();
         EventFields event;

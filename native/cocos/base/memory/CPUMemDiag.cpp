@@ -75,6 +75,9 @@ std::atomic<int64_t> gHookedLiveBytes{0};
 std::atomic<int64_t> gHookedLiveCount{0};
 std::atomic<uint64_t> gDroppedAllocations{0};
 
+pthread_mutex_t gV8Lock = PTHREAD_MUTEX_INITIALIZER;
+V8MemStatsSnapshot gV8Stats{};
+
 inline void *mmapAlloc(size_t bytes) noexcept {
     const size_t pageAligned = (bytes + 4095ULL) & ~4095ULL;
     void *p = mmap(nullptr, pageAligned, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -729,6 +732,20 @@ void CPUMemDiag::popScope() noexcept {
     }
 }
 
+void CPUMemDiag::recordV8Stats(const V8MemStatsSnapshot &stats) noexcept {
+    pthread_mutex_lock(&gV8Lock);
+    gV8Stats = stats;
+    gV8Stats.valid = true;
+    pthread_mutex_unlock(&gV8Lock);
+}
+
+V8MemStatsSnapshot CPUMemDiag::getV8Stats() noexcept {
+    pthread_mutex_lock(&gV8Lock);
+    const V8MemStatsSnapshot copy = gV8Stats;
+    pthread_mutex_unlock(&gV8Lock);
+    return copy;
+}
+
 uint64_t CPUMemDiag::getDroppedAllocations() noexcept {
     return gDroppedAllocations.load(std::memory_order_relaxed);
 }
@@ -823,6 +840,7 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
                           [](const Candidate &a, const Candidate &b) { return a.liveBytes > b.liveBytes; });
     }
 
+    const V8MemStatsSnapshot v8 = getV8Stats();
     const uint64_t diagMetaB = getDiagOverheadBytes();
     const int64_t hookedLive = getHookedLiveBytes();
     const int64_t hookedCount = getHookedLiveCount();
@@ -846,6 +864,19 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
                         totalBuckets > 0 ? totalBuckets - 1 : 0,
                         static_cast<unsigned long long>(getDroppedAllocations()),
                         deltaLogRows, topDeltaN, liveLogRows, topLiveN);
+    if (v8.valid) {
+        __android_log_print(ANDROID_LOG_INFO, "Cocos",
+                            "[GPUMemDiag][V8] frame=%llu stage=\"%s\" | heap used=%s capacity=%s physical=%s | external=%s malloced=%s (peak=%s)",
+                            logFrame, logStage, formatSize(v8.usedHeapBytes).c_str(),
+                            formatSize(v8.totalHeapBytes).c_str(), formatSize(v8.totalPhysicalBytes).c_str(),
+                            formatSize(v8.externalMemoryBytes).c_str(), formatSize(v8.mallocedMemoryBytes).c_str(),
+                            formatSize(v8.peakMallocedBytes).c_str());
+    } else {
+        __android_log_print(ANDROID_LOG_INFO, "Cocos",
+                            "[GPUMemDiag][V8] frame=%llu stage=\"%s\" | heap statistics unavailable",
+                            logFrame, logStage);
+    }
+
     std::unordered_map<uintptr_t, std::string> symCache;
     std::ostringstream jsonDeltas;
     jsonDeltas << "[";
@@ -933,6 +964,14 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
             << ",\"cpu_hook_enabled\":true"
             << ",\"cpu_hook_dropped\":" << getDroppedAllocations()
             << ",\"dropped\":" << droppedEvents
+            << ",\"v8\":{"
+            << "\"used_b\":" << v8.usedHeapBytes
+            << ",\"total_b\":" << v8.totalHeapBytes
+            << ",\"phys_b\":" << v8.totalPhysicalBytes
+            << ",\"external_b\":" << v8.externalMemoryBytes
+            << ",\"malloced_b\":" << v8.mallocedMemoryBytes
+            << ",\"peak_malloced_b\":" << v8.peakMallocedBytes
+            << "}"
             << ",\"top_deltas\":" << jsonDeltas.str()
             << ",\"top_live\":" << jsonLive.str()
             << "}\n";

@@ -31,11 +31,24 @@
 
 namespace cc {
 
+struct V8MemStatsSnapshot {
+    uint64_t usedHeapBytes{0};
+    uint64_t totalHeapBytes{0};
+    uint64_t totalPhysicalBytes{0};
+    uint64_t externalMemoryBytes{0};
+    uint64_t mallocedMemoryBytes{0};
+    uint64_t peakMallocedBytes{0};
+    bool valid{false};
+};
+
 class CC_DLL CPUMemDiag final {
 public:
 #if CC_USE_GLES3_GPU_MEM_DIAG && CC_PLATFORM == CC_PLATFORM_ANDROID
     static void pushScope(const char *category, const char *uuid, const char *name, const char *usage) noexcept;
     static void popScope() noexcept;
+
+    static void recordV8Stats(const V8MemStatsSnapshot &stats) noexcept;
+    static V8MemStatsSnapshot getV8Stats() noexcept;
 
     static constexpr bool isHookEnabled() noexcept { return true; }
     static uint64_t getDroppedAllocations() noexcept;
@@ -61,6 +74,8 @@ public:
 #else
     static void pushScope(const char *, const char *, const char *, const char *) noexcept {}
     static void popScope() noexcept {}
+    static void recordV8Stats(const V8MemStatsSnapshot &) noexcept {}
+    static V8MemStatsSnapshot getV8Stats() noexcept { return {}; }
     static constexpr bool isHookEnabled() noexcept { return false; }
     static uint64_t getDroppedAllocations() noexcept { return 0; }
     static int64_t getHookedLiveBytes() noexcept { return 0; }
