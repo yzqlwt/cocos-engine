@@ -24,6 +24,7 @@
 
 #include "GLES3Commands.h"
 #include "GLES3Device.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3PipelineCache.h"
 #include "GLES3QueryPool.h"
 #include "GLES3Std.h"
@@ -594,7 +595,32 @@ const GLenum GL_MEMORY_ACCESS[] = {
 };
 } // namespace
 
+#if CC_USE_GLES3_GPU_MEM_DIAG
+static void reportStorageFailure(ObjectType type, uint32_t typedID, uint64_t requestedBytes,
+                                 GLenum error, const char *operation) {
+    CC_GLES3_MEM_TRACK(onStorageFailure(type, typedID, requestedBytes, error, operation));
+#if CC_DEBUG > 0
+    CC_LOG_ERROR("%s returned GL error: 0x%x", operation, error);
+    CC_ABORT();
+#endif
+}
+
+    #define CC_GLES3_STORAGE_CHECK(command, type, typedID, requestedBytes, event)                   \
+        do {                                                                                        \
+            command;                                                                                \
+            const GLenum storageError = glGetError();                                               \
+            if (storageError == GL_NO_ERROR) {                                                      \
+                CC_GLES3_MEM_TRACK(event);                                                          \
+            } else {                                                                                \
+                reportStorageFailure(type, typedID, requestedBytes, storageError, #command);        \
+            }                                                                                       \
+        } while (false)
+#else
+    #define CC_GLES3_STORAGE_CHECK(command, type, typedID, requestedBytes, event) GL_CHECK(command)
+#endif
+
 void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_CreateBuffer");
     GLenum glUsage = hasFlag(gpuBuffer->memUsage, MemoryUsageBit::HOST) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW;
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
 
@@ -614,7 +640,9 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, 0));
             device->stateCache()->glArrayBuffer = 0;
         }
@@ -634,7 +662,9 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
             device->stateCache()->glElementArrayBuffer = 0;
         }
@@ -646,7 +676,9 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, 0));
             device->stateCache()->glUniformBuffer = 0;
         }
@@ -658,16 +690,27 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
             device->stateCache()->glShaderStorageBuffer = 0;
         }
     } else if (hasFlag(gpuBuffer->usage, BufferUsageBit::INDIRECT)) {
         gpuBuffer->glTarget = GL_NONE;
+        CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, false));
     } else if ((hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_DST)) ||
                (hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_SRC))) {
         gpuBuffer->buffer = static_cast<uint8_t *>(CC_MALLOC(gpuBuffer->size));
         gpuBuffer->glTarget = GL_NONE;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+        if (gpuBuffer->buffer || gpuBuffer->size == 0) {
+            CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, false));
+        } else {
+            CC_GLES3_MEM_TRACK(onStorageFailure(ObjectType::BUFFER, gpuBuffer->diagTypedID,
+                                               gpuBuffer->size, GL_NO_ERROR, "CC_MALLOC"));
+        }
+#endif
     } else {
         CC_ABORT();
         gpuBuffer->glTarget = GL_NONE;
@@ -675,6 +718,8 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
 }
 
 void cmdFuncGLES3DestroyBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_DestroyBuffer");
+    CC_GLES3_MEM_TRACK(onBufferDestroyGL(gpuBuffer));
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
 
     if (gpuBuffer->glBuffer) {
@@ -737,6 +782,7 @@ void cmdFuncGLES3DestroyBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
 }
 
 void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_ResizeBuffer");
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
 
     GLenum glUsage = (hasFlag(gpuBuffer->memUsage, MemoryUsageBit::HOST) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
@@ -756,7 +802,9 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, 0));
             device->stateCache()->glArrayBuffer = 0;
         }
@@ -775,7 +823,9 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
             device->stateCache()->glElementArrayBuffer = 0;
         }
@@ -786,7 +836,9 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, 0));
             device->stateCache()->glUniformBuffer = 0;
         }
@@ -797,13 +849,16 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
             device->stateCache()->glShaderStorageBuffer = 0;
         }
     } else if (hasFlag(gpuBuffer->usage, BufferUsageBit::INDIRECT)) {
         gpuBuffer->indirects.resize(gpuBuffer->count);
         gpuBuffer->glTarget = GL_NONE;
+        CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, true));
     } else if ((hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_DST)) ||
                (hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_SRC))) {
         if (gpuBuffer->buffer) {
@@ -811,6 +866,14 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
         }
         gpuBuffer->buffer = static_cast<uint8_t *>(CC_MALLOC(gpuBuffer->size));
         gpuBuffer->glTarget = GL_NONE;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+        if (gpuBuffer->buffer || gpuBuffer->size == 0) {
+            CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, true));
+        } else {
+            CC_GLES3_MEM_TRACK(onStorageFailure(ObjectType::BUFFER, gpuBuffer->diagTypedID,
+                                               gpuBuffer->size, GL_NO_ERROR, "CC_MALLOC"));
+        }
+#endif
     } else {
         CC_ABORT();
         gpuBuffer->glTarget = GL_NONE;
@@ -2672,6 +2735,7 @@ void cmdFuncGLES3UpdateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer, co
                 CC_ABORT();
                 break;
         }
+        CC_GLES3_MEM_TRACK(onFirstBufferUpload(gpuBuffer));
     }
 }
 

@@ -34,6 +34,7 @@
 
 #include "GLES3Std.h"
 #include "GLES3Wrangler.h"
+#include "GLES3GPUMemoryTracker.h"
 namespace cc {
 namespace gfx {
 
@@ -118,6 +119,10 @@ struct GLES3GPUBuffer {
     GLuint glOffset = 0;
     uint8_t *buffer = nullptr;
     DrawInfoList indirects;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    uint32_t diagTypedID = 0;
+    bool diagFirstUploaded{false};
+#endif
 };
 using GLES3GPUBufferList = ccstd::vector<GLES3GPUBuffer *>;
 

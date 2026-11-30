@@ -27,6 +27,7 @@
 #include "GLES3Buffer.h"
 #include "GLES3Commands.h"
 #include "GLES3Device.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "profiler/Profiler.h"
 
 namespace cc {
@@ -34,6 +35,7 @@ namespace gfx {
 
 GLES3Buffer::GLES3Buffer() {
     _typedID = generateObjectID<decltype(this)>();
+    CC_GLES3_MEM_TRACK(onObjectConstruct(ObjectType::BUFFER, _typedID));
 }
 
 GLES3Buffer::~GLES3Buffer() {
@@ -42,6 +44,9 @@ GLES3Buffer::~GLES3Buffer() {
 
 void GLES3Buffer::doInit(const BufferInfo & /*info*/) {
     _gpuBuffer = ccnew GLES3GPUBuffer;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    _gpuBuffer->diagTypedID = _typedID;
+#endif
     _gpuBuffer->usage = _usage;
     _gpuBuffer->memUsage = _memUsage;
     _gpuBuffer->size = _size;
@@ -60,6 +65,9 @@ void GLES3Buffer::doInit(const BufferInfo & /*info*/) {
 void GLES3Buffer::doInit(const BufferViewInfo &info) {
     auto *buffer = static_cast<GLES3Buffer *>(info.buffer);
     _gpuBuffer = ccnew GLES3GPUBuffer;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    _gpuBuffer->diagTypedID = _typedID;
+#endif
     _gpuBuffer->usage = _usage;
     _gpuBuffer->memUsage = _memUsage;
     _gpuBuffer->size = _size;
@@ -70,9 +78,11 @@ void GLES3Buffer::doInit(const BufferViewInfo &info) {
     _gpuBuffer->glOffset = info.offset;
     _gpuBuffer->buffer = buffer->_gpuBuffer->buffer;
     _gpuBuffer->indirects = buffer->_gpuBuffer->indirects;
+    CC_GLES3_MEM_TRACK(onBufferViewInit(_typedID, buffer->getTypedID(), info.offset, info.range));
 }
 
 void GLES3Buffer::doDestroy() {
+    CC_GLES3_MEM_TRACK(onGfxDestroyRequest(ObjectType::BUFFER, _typedID));
     if (_gpuBuffer) {
         if (!_isBufferView) {
             cmdFuncGLES3DestroyBuffer(GLES3Device::getInstance(), _gpuBuffer);
@@ -82,6 +92,7 @@ void GLES3Buffer::doDestroy() {
         delete _gpuBuffer;
         _gpuBuffer = nullptr;
     }
+    CC_GLES3_MEM_TRACK(onObjectDestroyed(ObjectType::BUFFER, _typedID));
 }
 
 void GLES3Buffer::doResize(uint32_t size, uint32_t count) {

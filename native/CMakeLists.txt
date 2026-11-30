@@ -1307,6 +1307,8 @@ cocos_source_files(
                  cocos/renderer/gfx-base/SPIRVUtils.cpp
                  cocos/renderer/gfx-base/GFXObject.h
                  cocos/renderer/gfx-base/GFXObject.cpp
+                 cocos/renderer/gfx-base/GFXGPUMemoryDiag.h
+                 cocos/renderer/gfx-base/GFXGPUMemoryDiag.cpp
                  cocos/renderer/gfx-base/GFXBarrier.cpp
                  cocos/renderer/gfx-base/GFXBarrier.h
                  cocos/renderer/gfx-base/GFXBuffer.cpp
@@ -1826,6 +1828,8 @@ if(CC_USE_GLES3)
                      cocos/renderer/gfx-gles3/GLES3Framebuffer.cpp
                      cocos/renderer/gfx-gles3/GLES3Framebuffer.h
                      cocos/renderer/gfx-gles3/GLES3GPUContext.cpp
+                     cocos/renderer/gfx-gles3/GLES3GPUMemoryTracker.cpp
+                     cocos/renderer/gfx-gles3/GLES3GPUMemoryTracker.h
                      cocos/renderer/gfx-gles3/GLES3GPUObjects.h
                      cocos/renderer/gfx-gles3/GLES3InputAssembler.cpp
                      cocos/renderer/gfx-gles3/GLES3InputAssembler.h

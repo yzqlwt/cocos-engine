@@ -31,6 +31,7 @@
 #include "GLES3DescriptorSetLayout.h"
 #include "GLES3Device.h"
 #include "GLES3Framebuffer.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3GPUObjects.h"
 #include "GLES3InputAssembler.h"
 #include "GLES3PipelineCache.h"
@@ -250,6 +251,8 @@ bool GLES3Device::doInit(const DeviceInfo & /*info*/) {
     CC_LOG_INFO("FRAMEBUFFER_FETCH: %s", fbfLevelStr.c_str());
     CC_LOG_INFO("MULTI_SAMPLE_RENDER_TO_TEXTURE: %s", msaaLevelStr.c_str());
 
+    CC_GLES3_MEM_TRACK(onDeviceInit(_vendor, _renderer, _version, _extensions));
+
     if (_xr) {
         _xr->initializeGLESData(pfnGLES3wLoadProc(), GLES3Device::getInstance()->context());
         _xr->postGFXDeviceInitialize(_api);
@@ -272,9 +275,12 @@ void GLES3Device::doDestroy() {
     CC_SAFE_DESTROY_AND_DELETE(_gpuContext)
 
     _pipelineCache.reset();
+    CC_GLES3_MEM_TRACK(onDeviceDestroy());
 }
 
 void GLES3Device::acquire(Swapchain *const *swapchains, uint32_t count) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GPU_FrameAcquire");
+    CC_GLES3_MEM_TRACK(onFrameAcquire());
     _gpuContext->makeCurrent();
 
     if (_onAcquire) _onAcquire->execute();
