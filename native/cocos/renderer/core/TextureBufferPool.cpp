@@ -27,6 +27,7 @@
 #include "core/ArrayBuffer.h"
 #include "core/TypedArray.h"
 #include "renderer/gfx-base/GFXDevice.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 
 namespace {
 
@@ -157,6 +158,7 @@ void TextureBufferPool::free(const ITextureBufferHandle &handle) {
 uint32_t TextureBufferPool::createChunk(uint32_t length) {
     uint32_t texSize = length * length * _formatSize;
     // debug(`TextureBufferPool: Allocate chunk $device->createTexture({gfx::TextureType::TEX2D,
+    CC_GFX_MEM_DIAG_SCOPE("anim_joint_pool", "", "TextureBufferPool", "chunk_" + std::to_string(_chunkCount));
     auto *texture = _device->createTexture({gfx::TextureType::TEX2D,
                                             gfx::TextureUsageBit::SAMPLED | gfx::TextureUsageBit::TRANSFER_DST,
                                             _format,

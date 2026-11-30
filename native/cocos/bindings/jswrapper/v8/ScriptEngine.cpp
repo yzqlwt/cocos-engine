@@ -33,10 +33,12 @@
     #include "Object.h"
     #include "Utils.h"
     #include "base/Log.h"
+    #include "base/memory/CPUMemDiag.h"
     #include "base/std/container/unordered_map.h"
     #include "platform/FileUtils.h"
     #include "plugins/bus/EventBus.h"
 
+    #include <chrono>
     #include <sstream>
 
     #if SE_ENABLE_INSPECTOR
@@ -976,7 +978,26 @@ bool ScriptEngine::isDebuggerEnabled() const {
 }
 
 void ScriptEngine::mainLoopUpdate() {
-    // empty implementation
+#if CC_USE_GLES3_GPU_MEM_DIAG && CC_PLATFORM == CC_PLATFORM_ANDROID
+    if (_isolate != nullptr) {
+        static thread_local auto nextSample = std::chrono::steady_clock::time_point{};
+        const auto now = std::chrono::steady_clock::now();
+        if (now < nextSample) {
+            return;
+        }
+        nextSample = now + std::chrono::seconds(1);
+        v8::HeapStatistics hs;
+        _isolate->GetHeapStatistics(&hs);
+        cc::V8MemStatsSnapshot v8Snap;
+        v8Snap.usedHeapBytes = static_cast<uint64_t>(hs.used_heap_size());
+        v8Snap.totalHeapBytes = static_cast<uint64_t>(hs.total_heap_size());
+        v8Snap.totalPhysicalBytes = static_cast<uint64_t>(hs.total_physical_size());
+        v8Snap.externalMemoryBytes = static_cast<uint64_t>(hs.external_memory());
+        v8Snap.mallocedMemoryBytes = static_cast<uint64_t>(hs.malloced_memory());
+        v8Snap.peakMallocedBytes = static_cast<uint64_t>(hs.peak_malloced_memory());
+        cc::CPUMemDiag::recordV8Stats(v8Snap);
+    }
+#endif
 }
 
 bool ScriptEngine::callFunction(Object *targetObj, const char *funcName, uint32_t argc, Value *args, Value *rval /* = nullptr*/) {

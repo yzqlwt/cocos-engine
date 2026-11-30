@@ -27,6 +27,7 @@
 #include "RenderGraphGraphs.h"
 #include "RenderGraphTypes.h"
 #include "cocos/renderer/gfx-base/GFXDevice.h"
+#include "cocos/renderer/gfx-base/GFXGPUMemoryDiag.h"
 #include "cocos/scene/RenderWindow.h"
 #include "details/Range.h"
 #include "gfx-base/GFXDef-common.h"
@@ -240,10 +241,12 @@ void recreateTextureView(
     ResourceGraph::vertex_descriptor parentID,
     SubresourceView& view) {
     const auto& desc = get(ResourceGraph::DescTag{}, resg, parentID);
+    const auto& resName = get(ResourceGraph::NameTag{}, resg, parentID);
     auto textureViewInfo = getTextureViewInfo(originView, desc.viewType);
     const auto& parentTexture = resg.getTexture(parentID);
     CC_EXPECTS(parentTexture);
     textureViewInfo.texture = parentTexture;
+    CC_GFX_MEM_DIAG_SCOPE("custom_pipeline", "", std::string_view(resName.data(), resName.size()), "rg_view");
     view.textureView = device->createTexture(textureViewInfo);
 }
 
@@ -259,7 +262,9 @@ void ResourceGraph::mount(gfx::Device* device, vertex_descriptor vertID) {
         [&](ManagedBuffer& buffer) {
             if (!buffer.buffer) {
                 const auto& desc = get(ResourceGraph::DescTag{}, *this, vertID);
+                const auto& resName = get(ResourceGraph::NameTag{}, *this, vertID);
                 auto info = getBufferInfo(desc);
+                CC_GFX_MEM_DIAG_SCOPE("custom_pipeline", "", std::string_view(resName.data(), resName.size()), "rg_buf");
                 buffer.buffer = device->createBuffer(info);
             }
             CC_ENSURES(buffer.buffer);
@@ -268,7 +273,9 @@ void ResourceGraph::mount(gfx::Device* device, vertex_descriptor vertID) {
         [&](ManagedTexture& texture) {
             const auto& desc = get(ResourceGraph::DescTag{}, *this, vertID);
             if (!texture.checkResource(desc)) {
+                const auto& resName = get(ResourceGraph::NameTag{}, *this, vertID);
                 auto info = getTextureInfo(desc);
+                CC_GFX_MEM_DIAG_SCOPE("custom_pipeline", "", std::string_view(resName.data(), resName.size()), "rg_tex");
                 texture.texture = device->createTexture(info);
                 // recreate depth stencil views, currently is not recursive
                 for (const auto& e : makeRange(children(vertID, *this))) {

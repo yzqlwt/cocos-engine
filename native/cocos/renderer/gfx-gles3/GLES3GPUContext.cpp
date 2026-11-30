@@ -24,6 +24,7 @@
 
 #include <thread>
 #include "GLES3GPUObjects.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "base/StringUtil.h"
 
 #if CC_SWAPPY_ENABLED
@@ -235,6 +236,8 @@ bool GLES3GPUContext::initialize(GLES3GPUStateCache *stateCache, GLES3GPUConstan
         return false;
     }
 
+    CC_GLES3_MEM_TRACK(onShareGroupCreate(eglDefaultContext, _constantRegistry->glMinorVersion));
+
     EGLint pbufferAttribs[]{
         EGL_WIDTH, 1,
         EGL_HEIGHT, 1,
@@ -277,6 +280,7 @@ void GLES3GPUContext::destroy() {
     }
 
     gles3wExit();
+    CC_GLES3_MEM_TRACK(onShareGroupDestroy());
 }
 
 void GLES3GPUContext::bindContext(bool bound) {
@@ -345,6 +349,7 @@ EGLContext GLES3GPUContext::getSharedContext() {
     }
 
     _sharedContexts[threadID] = context;
+    CC_GLES3_MEM_TRACK(onSharedContextCreate(context));
     return context;
 }
 

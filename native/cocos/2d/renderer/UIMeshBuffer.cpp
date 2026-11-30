@@ -24,6 +24,7 @@
 
 #include "2d/renderer/UIMeshBuffer.h"
 #include "renderer/gfx-base/GFXDevice.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 
 namespace cc {
 
@@ -128,18 +129,24 @@ gfx::InputAssembler* UIMeshBuffer::createNewIA(gfx::Device* device) {
         uint32_t ibStride = sizeof(uint16_t);
 
         gfx::InputAssemblerInfo iaInfo = {};
-        _vb = device->createBuffer({
-            gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
-            gfx::MemoryUsageBit::DEVICE | gfx::MemoryUsageBit::HOST,
-            vbStride * 3,
-            vbStride,
-        });
-        _ib = device->createBuffer({
-            gfx::BufferUsageBit::INDEX | gfx::BufferUsageBit::TRANSFER_DST,
-            gfx::MemoryUsageBit::DEVICE | gfx::MemoryUsageBit::HOST,
-            ibStride * 3,
-            ibStride,
-        });
+        {
+            CC_GFX_MEM_DIAG_SCOPE("ui_batch", "", "UIMeshBuffer", "vb");
+            _vb = device->createBuffer({
+                gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
+                gfx::MemoryUsageBit::DEVICE | gfx::MemoryUsageBit::HOST,
+                vbStride * 3,
+                vbStride,
+            });
+        }
+        {
+            CC_GFX_MEM_DIAG_SCOPE("ui_batch", "", "UIMeshBuffer", "ib");
+            _ib = device->createBuffer({
+                gfx::BufferUsageBit::INDEX | gfx::BufferUsageBit::TRANSFER_DST,
+                gfx::MemoryUsageBit::DEVICE | gfx::MemoryUsageBit::HOST,
+                ibStride * 3,
+                ibStride,
+            });
+        }
 
         iaInfo.attributes = _attributes;
         iaInfo.vertexBuffers.emplace_back(_vb);

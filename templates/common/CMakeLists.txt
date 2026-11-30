@@ -13,6 +13,7 @@ option(USE_SE_JSVM              "Use JSVM JavaScript Engine"            OFF)
 option(USE_SE_JSC               "Use JavaScriptCore on MacOSX/iOS"      OFF)
 option(USE_V8_DEBUGGER          "Compile v8 inspector ws server"        ON)
 option(USE_V8_DEBUGGER_FORCE    "Force enable debugger in release mode" OFF)
+option(CC_USE_GLES3_GPU_MEM_DIAG "Enable GLES3 GPU memory diagnostics and Android CPU allocation tracking" ON)
 option(USE_SOCKET               "Enable WebSocket & SocketIO"           ON)
 option(USE_AUDIO                "Enable Audio"                          ON)     #Enable AudioEngine
 option(USE_EDIT_BOX             "Enable EditBox"                        ON)

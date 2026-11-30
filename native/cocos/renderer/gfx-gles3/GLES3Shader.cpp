@@ -26,6 +26,7 @@
 
 #include "GLES3Commands.h"
 #include "GLES3Device.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3Shader.h"
 #include "base/std/hash/hash_fwd.hpp"
 
@@ -34,6 +35,7 @@ namespace gfx {
 
 GLES3Shader::GLES3Shader() {
     _typedID = generateObjectID<decltype(this)>();
+    CC_GLES3_MEM_TRACK(onObjectConstruct(ObjectType::SHADER, _typedID));
 }
 
 GLES3Shader::~GLES3Shader() {
@@ -46,6 +48,9 @@ GLES3GPUShader *GLES3Shader::gpuShader() const {
 
 void GLES3Shader::doInit(const ShaderInfo & /*info*/) {
     _gpuShader = ccnew GLES3GPUShader;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    _gpuShader->diagTypedID = _typedID;
+#endif
     CC_ASSERT(!_gpuShader->glProgram);
     _gpuShader->name = _name;
     _gpuShader->blocks = _blocks;
@@ -67,11 +72,13 @@ void GLES3Shader::doInit(const ShaderInfo & /*info*/) {
 }
 
 void GLES3Shader::doDestroy() {
+    CC_GLES3_MEM_TRACK(onGfxDestroyRequest(ObjectType::SHADER, _typedID));
     if (_gpuShader) {
         cmdFuncGLES3DestroyShader(GLES3Device::getInstance(), _gpuShader);
         delete _gpuShader;
         _gpuShader = nullptr;
     }
+    CC_GLES3_MEM_TRACK(onObjectDestroyed(ObjectType::SHADER, _typedID));
 }
 
 } // namespace gfx

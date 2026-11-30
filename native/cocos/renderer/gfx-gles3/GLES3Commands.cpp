@@ -24,6 +24,7 @@
 
 #include "GLES3Commands.h"
 #include "GLES3Device.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3PipelineCache.h"
 #include "GLES3QueryPool.h"
 #include "GLES3Std.h"
@@ -594,7 +595,32 @@ const GLenum GL_MEMORY_ACCESS[] = {
 };
 } // namespace
 
+#if CC_USE_GLES3_GPU_MEM_DIAG
+static void reportStorageFailure(ObjectType type, uint32_t typedID, uint64_t requestedBytes,
+                                 GLenum error, const char *operation) {
+    CC_GLES3_MEM_TRACK(onStorageFailure(type, typedID, requestedBytes, error, operation));
+#if CC_DEBUG > 0
+    CC_LOG_ERROR("%s returned GL error: 0x%x", operation, error);
+    CC_ABORT();
+#endif
+}
+
+    #define CC_GLES3_STORAGE_CHECK(command, type, typedID, requestedBytes, event)                   \
+        do {                                                                                        \
+            command;                                                                                \
+            const GLenum storageError = glGetError();                                               \
+            if (storageError == GL_NO_ERROR) {                                                      \
+                CC_GLES3_MEM_TRACK(event);                                                          \
+            } else {                                                                                \
+                reportStorageFailure(type, typedID, requestedBytes, storageError, #command);        \
+            }                                                                                       \
+        } while (false)
+#else
+    #define CC_GLES3_STORAGE_CHECK(command, type, typedID, requestedBytes, event) GL_CHECK(command)
+#endif
+
 void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_CreateBuffer");
     GLenum glUsage = hasFlag(gpuBuffer->memUsage, MemoryUsageBit::HOST) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW;
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
 
@@ -614,7 +640,9 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, 0));
             device->stateCache()->glArrayBuffer = 0;
         }
@@ -634,7 +662,9 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
             device->stateCache()->glElementArrayBuffer = 0;
         }
@@ -646,7 +676,9 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, 0));
             device->stateCache()->glUniformBuffer = 0;
         }
@@ -658,16 +690,27 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, false));
             GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
             device->stateCache()->glShaderStorageBuffer = 0;
         }
     } else if (hasFlag(gpuBuffer->usage, BufferUsageBit::INDIRECT)) {
         gpuBuffer->glTarget = GL_NONE;
+        CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, false));
     } else if ((hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_DST)) ||
                (hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_SRC))) {
         gpuBuffer->buffer = static_cast<uint8_t *>(CC_MALLOC(gpuBuffer->size));
         gpuBuffer->glTarget = GL_NONE;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+        if (gpuBuffer->buffer || gpuBuffer->size == 0) {
+            CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, false));
+        } else {
+            CC_GLES3_MEM_TRACK(onStorageFailure(ObjectType::BUFFER, gpuBuffer->diagTypedID,
+                                               gpuBuffer->size, GL_NO_ERROR, "CC_MALLOC"));
+        }
+#endif
     } else {
         CC_ABORT();
         gpuBuffer->glTarget = GL_NONE;
@@ -675,6 +718,8 @@ void cmdFuncGLES3CreateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
 }
 
 void cmdFuncGLES3DestroyBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_DestroyBuffer");
+    CC_GLES3_MEM_TRACK(onBufferDestroyGL(gpuBuffer));
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
 
     if (gpuBuffer->glBuffer) {
@@ -737,6 +782,7 @@ void cmdFuncGLES3DestroyBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
 }
 
 void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_ResizeBuffer");
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
 
     GLenum glUsage = (hasFlag(gpuBuffer->memUsage, MemoryUsageBit::HOST) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
@@ -756,7 +802,9 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_ARRAY_BUFFER, 0));
             device->stateCache()->glArrayBuffer = 0;
         }
@@ -775,7 +823,9 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_ELEMENT_ARRAY_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
             device->stateCache()->glElementArrayBuffer = 0;
         }
@@ -786,13 +836,29 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
                 GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, gpuBuffer->glBuffer));
             }
 
-            GL_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage));
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_UNIFORM_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
             GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, 0));
             device->stateCache()->glUniformBuffer = 0;
+        }
+    } else if (hasFlag(gpuBuffer->usage, BufferUsageBit::STORAGE)) {
+        gpuBuffer->glTarget = GL_SHADER_STORAGE_BUFFER;
+        if (gpuBuffer->size) {
+            if (device->stateCache()->glShaderStorageBuffer != gpuBuffer->glBuffer) {
+                GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, gpuBuffer->glBuffer));
+            }
+
+            CC_GLES3_STORAGE_CHECK(glBufferData(GL_SHADER_STORAGE_BUFFER, gpuBuffer->size, nullptr, glUsage),
+                                   ObjectType::BUFFER, gpuBuffer->diagTypedID, gpuBuffer->size,
+                                   onBufferStorageAlloc(gpuBuffer, true));
+            GL_CHECK(glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
+            device->stateCache()->glShaderStorageBuffer = 0;
         }
     } else if (hasFlag(gpuBuffer->usage, BufferUsageBit::INDIRECT)) {
         gpuBuffer->indirects.resize(gpuBuffer->count);
         gpuBuffer->glTarget = GL_NONE;
+        CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, true));
     } else if ((hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_DST)) ||
                (hasFlag(gpuBuffer->usage, BufferUsageBit::TRANSFER_SRC))) {
         if (gpuBuffer->buffer) {
@@ -800,13 +866,22 @@ void cmdFuncGLES3ResizeBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer) {
         }
         gpuBuffer->buffer = static_cast<uint8_t *>(CC_MALLOC(gpuBuffer->size));
         gpuBuffer->glTarget = GL_NONE;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+        if (gpuBuffer->buffer || gpuBuffer->size == 0) {
+            CC_GLES3_MEM_TRACK(onBufferStorageAlloc(gpuBuffer, true));
+        } else {
+            CC_GLES3_MEM_TRACK(onStorageFailure(ObjectType::BUFFER, gpuBuffer->diagTypedID,
+                                               gpuBuffer->size, GL_NO_ERROR, "CC_MALLOC"));
+        }
+#endif
     } else {
         CC_ABORT();
         gpuBuffer->glTarget = GL_NONE;
     }
 }
 
-static void renderBufferStorage(GLES3Device *device, GLES3GPUTexture *gpuTexture) {
+static void renderBufferStorage(GLES3Device *device, GLES3GPUTexture *gpuTexture, bool fromFramebufferFinalize = false) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_RenderBufferStorage");
     CC_ASSERT(gpuTexture->type == TextureType::TEX2D);
     GLuint &glRenderbuffer = device->stateCache()->glRenderbuffer;
     if (gpuTexture->glRenderbuffer != glRenderbuffer) {
@@ -814,13 +889,20 @@ static void renderBufferStorage(GLES3Device *device, GLES3GPUTexture *gpuTexture
         glRenderbuffer = gpuTexture->glRenderbuffer;
     }
     if (gpuTexture->glSamples > 1) {
-        GL_CHECK(glRenderbufferStorageMultisampleEXT(GL_RENDERBUFFER, gpuTexture->glSamples, gpuTexture->glInternalFmt, gpuTexture->width, gpuTexture->height));
+        CC_GLES3_STORAGE_CHECK(glRenderbufferStorageMultisampleEXT(GL_RENDERBUFFER, gpuTexture->glSamples, gpuTexture->glInternalFmt, gpuTexture->width, gpuTexture->height),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onRenderbufferStorageAlloc(gpuTexture, fromFramebufferFinalize));
     } else {
-        GL_CHECK(glRenderbufferStorage(GL_RENDERBUFFER, gpuTexture->glInternalFmt, gpuTexture->width, gpuTexture->height));
+        CC_GLES3_STORAGE_CHECK(glRenderbufferStorage(GL_RENDERBUFFER, gpuTexture->glInternalFmt, gpuTexture->width, gpuTexture->height),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onRenderbufferStorageAlloc(gpuTexture, fromFramebufferFinalize));
     }
 }
 
 static void textureStorage(GLES3Device *device, GLES3GPUTexture *gpuTexture) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_TextureStorage");
     GLuint &glTexture = device->stateCache()->glTextures[device->stateCache()->texUint];
 
     if (gpuTexture->glTexture != glTexture) {
@@ -834,35 +916,56 @@ static void textureStorage(GLES3Device *device, GLES3GPUTexture *gpuTexture) {
         case TextureType::CUBE:
             CC_ASSERT(gpuTexture->glSamples <= 1);
             GL_CHECK(glBindTexture(GL_TEXTURE_CUBE_MAP, gpuTexture->glTexture));
-            GL_CHECK(glTexStorage2D(GL_TEXTURE_CUBE_MAP, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h));
+            CC_GLES3_STORAGE_CHECK(glTexStorage2D(GL_TEXTURE_CUBE_MAP, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture, nullptr, 0, 0, 1));
             break;
         case TextureType::TEX2D:
             if (gpuTexture->glSamples > 1 && !gpuTexture->immutable && device->constantRegistry()->glMinorVersion >= 1) {
                 GL_CHECK(glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, gpuTexture->glTexture));
-                GL_CHECK(glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, gpuTexture->glSamples, gpuTexture->glInternalFmt, w, h, GL_FALSE));
+                CC_GLES3_STORAGE_CHECK(glTexStorage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, gpuTexture->glSamples, gpuTexture->glInternalFmt, w, h, GL_FALSE),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture));
             } else {
                 auto target = hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_OES) ? GL_TEXTURE_EXTERNAL_OES : GL_TEXTURE_2D;
                 GL_CHECK(glBindTexture(target, gpuTexture->glTexture));
                 if (hasFlag(gpuTexture->flags, TextureFlagBit::MUTABLE_STORAGE)) {
-                    GL_CHECK(glTexImage2D(GL_TEXTURE_2D, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h, 0,
-                                          gpuTexture->glFormat, gpuTexture->glType, nullptr));
+                    CC_GLES3_STORAGE_CHECK(glTexImage2D(GL_TEXTURE_2D, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h, 0,
+                                          gpuTexture->glFormat, gpuTexture->glType, nullptr),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture, nullptr, 0, 0, 1));
                 } else {
-                    GL_CHECK(glTexStorage2D(GL_TEXTURE_2D, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h));
+                    CC_GLES3_STORAGE_CHECK(glTexStorage2D(GL_TEXTURE_2D, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture, nullptr, 0, 0, 1));
                 }
             }
             break;
         case TextureType::TEX3D:
             CC_ASSERT(gpuTexture->glSamples <= 1);
             GL_CHECK(glBindTexture(GL_TEXTURE_3D, gpuTexture->glTexture));
-            GL_CHECK(glTexStorage3D(GL_TEXTURE_3D, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h, d));
+            CC_GLES3_STORAGE_CHECK(glTexStorage3D(GL_TEXTURE_3D, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h, d),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture, nullptr, 0, 0, 1));
             break;
         case TextureType::TEX2D_ARRAY:
             if (gpuTexture->glSamples > 1 && !gpuTexture->immutable && device->constantRegistry()->glMinorVersion >= 1) {
                 GL_CHECK(glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, gpuTexture->glTexture));
-                GL_CHECK(glTexStorage3DMultisample(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, gpuTexture->glSamples, gpuTexture->glInternalFmt, w, h, d, GL_FALSE));
+                CC_GLES3_STORAGE_CHECK(glTexStorage3DMultisample(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, gpuTexture->glSamples, gpuTexture->glInternalFmt, w, h, d, GL_FALSE),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture));
             } else {
                 GL_CHECK(glBindTexture(GL_TEXTURE_2D_ARRAY, gpuTexture->glTexture));
-                GL_CHECK(glTexStorage3D(GL_TEXTURE_2D_ARRAY, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h, d));
+                CC_GLES3_STORAGE_CHECK(glTexStorage3D(GL_TEXTURE_2D_ARRAY, gpuTexture->mipLevel, gpuTexture->glInternalFmt, w, h, d),
+                                   ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                   GLES3GPUMemoryTracker::computeGLTextureStorageBytes(gpuTexture),
+                                   onTextureStorageAlloc(gpuTexture, nullptr, 0, 0, 1));
             }
             break;
         default:
@@ -889,11 +992,17 @@ void cmdFuncGLES3CreateTexture(GLES3Device *device, GLES3GPUTexture *gpuTexture)
         if (gpuTexture->useRenderBuffer &&
             hasFlag(gpuTexture->flags, TextureFlagBit::LAZILY_ALLOCATED)) {
             gpuTexture->memoryAllocated = false;
+            CC_GLES3_MEM_TRACK(onTextureDeferredMSAA(gpuTexture));
             return;
         }
     }
 
-    if (gpuTexture->glTexture || gpuTexture->size == 0) {
+    if (gpuTexture->glTexture) {
+        CC_GLES3_MEM_TRACK(onTextureStorageAlloc(gpuTexture, "EXTERNAL_TEXTURE_ATTACH"));
+        return;
+    }
+
+    if (gpuTexture->size == 0) {
         return;
     }
 
@@ -907,6 +1016,8 @@ void cmdFuncGLES3CreateTexture(GLES3Device *device, GLES3GPUTexture *gpuTexture)
 }
 
 void cmdFuncGLES3DestroyTexture(GLES3Device *device, GLES3GPUTexture *gpuTexture) {
+    CC_GLES3_MEM_ATRACE_SCOPE("CC_GLES3_DestroyTexture");
+    CC_GLES3_MEM_TRACK(onTextureDestroyGL(gpuTexture));
     device->framebufferCacheMap()->onTextureDestroy(gpuTexture);
     if (gpuTexture->glTexture) {
         for (GLuint &glTexture : device->stateCache()->glTextures) {
@@ -1123,10 +1234,27 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
 
 // NOLINTNEXTLINE(google-readability-function-size, readability-function-size)
 void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
+    bool fromBinary = true;
     if (!cmdFuncGLES3CreateProgramByBinary(device, gpuShader, pipelineLayout)) {
+        fromBinary = false;
         if (!cmdFuncGLES3CreateProgramBySource(device, gpuShader, pipelineLayout)) {
             return;
         }
+    }
+    {
+        uint32_t programBinaryBytes = 0;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+        if (gpuShader->glProgram) {
+            GLint binLen = 0;
+            glGetProgramiv(gpuShader->glProgram, GL_PROGRAM_BINARY_LENGTH, &binLen);
+            while (glGetError() != GL_NO_ERROR) {
+            }
+            if (binLen > 0) {
+                programBinaryBytes = static_cast<uint32_t>(binLen);
+            }
+        }
+#endif
+        CC_GLES3_MEM_TRACK(onShaderProgramLinked(gpuShader, fromBinary, programBinaryBytes));
     }
     CC_LOG_INFO("Shader '%s' compilation succeeded.", gpuShader->name.c_str());
 
@@ -1368,6 +1496,7 @@ void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GL
 }
 
 void cmdFuncGLES3DestroyShader(GLES3Device *device, GLES3GPUShader *gpuShader) {
+    CC_GLES3_MEM_TRACK(onShaderProgramDestroyGL(gpuShader));
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
     if (gpuShader->glProgram) {
         if (device->stateCache()->glProgram == gpuShader->glProgram) {
@@ -2661,6 +2790,7 @@ void cmdFuncGLES3UpdateBuffer(GLES3Device *device, GLES3GPUBuffer *gpuBuffer, co
                 CC_ABORT();
                 break;
         }
+        CC_GLES3_MEM_TRACK(onFirstBufferUpload(gpuBuffer));
     }
 }
 
@@ -2745,7 +2875,7 @@ void cmdFuncGLES3CopyBuffersToTexture(GLES3Device *device, const uint8_t *const 
                                                        memSize,
                                                        (GLvoid *)buff));
                 } else if (hasFlag(gpuTexture->flags, TextureFlagBit::MUTABLE_STORAGE)) {
-                    GL_CHECK(glTexImage2D(GL_TEXTURE_2D,
+                    CC_GLES3_STORAGE_CHECK(glTexImage2D(GL_TEXTURE_2D,
                                           gpuTexture->mipLevel,
                                           gpuTexture->glInternalFmt,
                                           destWidth,
@@ -2753,7 +2883,10 @@ void cmdFuncGLES3CopyBuffersToTexture(GLES3Device *device, const uint8_t *const 
                                           0,
                                           gpuTexture->glFormat,
                                           gpuTexture->glType,
-                                          (GLvoid *)buff));
+                                          (GLvoid *)buff),
+                                          ObjectType::TEXTURE, gpuTexture->diagTypedID,
+                                          formatSize(gpuTexture->format, destWidth, destHeight, 1),
+                                          onTextureStorageAlloc(gpuTexture, "GL_TEXTURE_IMAGE_REDEFINED", destWidth, destHeight, 1));
                 } else {
                     GL_CHECK(glTexSubImage2D(GL_TEXTURE_2D,
                                              mipLevel,
@@ -2935,8 +3068,15 @@ void cmdFuncGLES3CopyBuffersToTexture(GLES3Device *device, const uint8_t *const 
 
     if (!isCompressed && hasFlag(gpuTexture->flags, TextureFlagBit::GEN_MIPMAP) && target != GL_NONE) {
         GL_CHECK(glBindTexture(target, gpuTexture->glTexture));
-        GL_CHECK(glGenerateMipmap(target));
+        CC_GLES3_STORAGE_CHECK(glGenerateMipmap(target),
+                               ObjectType::TEXTURE, gpuTexture->diagTypedID, 0,
+                               onTextureMipmapsGenerated(gpuTexture, target));
     }
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    if (count > 0) {
+        CC_GLES3_MEM_TRACK(onFirstTextureUpload(gpuTexture));
+    }
+#endif
 }
 
 void cmdFuncGLES3CopyTextureToBuffers(GLES3Device *device, GLES3GPUTextureView *gpuTextureView, uint8_t *const *buffers, const BufferTextureCopy *regions, uint32_t count) {
@@ -3151,6 +3291,7 @@ void GLES3GPUFramebufferObject::processStore(GLenum target) {
 
 void GLES3GPUFramebufferObject::finalize(GLES3GPUStateCache *cache) {
     if (swapchain != nullptr) {
+        CC_GLES3_MEM_TRACK(onFramebufferFinalize(ownerFBO, swapchain->glFramebuffer, isResolveFBO, true));
         return;
     }
 
@@ -3162,16 +3303,18 @@ void GLES3GPUFramebufferObject::finalize(GLES3GPUStateCache *cache) {
     GL_CHECK(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, handle));
     cache->glDrawFramebuffer = handle;
 
-    auto bindAttachment = [](GLenum attachment, GLint samples, const GLES3GPUTextureView *view) {
+    auto bindAttachment = [this](GLenum attachment, GLint samples, const GLES3GPUTextureView *view) {
         auto *texture = view->gpuTexture;
         if (samples > 1) {
             CC_ASSERT(view->gpuTexture->glTexture != 0);
-            GL_CHECK(glFramebufferTexture2DMultisampleEXT(GL_FRAMEBUFFER,
+            CC_GLES3_STORAGE_CHECK(glFramebufferTexture2DMultisampleEXT(GL_FRAMEBUFFER,
                                                           attachment,
                                                           GL_TEXTURE_2D,
                                                           texture->glTexture,
                                                           view->baseLevel,
-                                                          static_cast<GLsizei>(samples)));
+                                                          static_cast<GLsizei>(samples)),
+                                   ObjectType::FRAMEBUFFER, ownerFBO ? ownerFBO->diagTypedID : 0U, 0,
+                                   onImplicitMSAAAttachment(ownerFBO, handle, attachment, view, samples));
             return;
         }
 
@@ -3182,7 +3325,7 @@ void GLES3GPUFramebufferObject::finalize(GLES3GPUStateCache *cache) {
              */
             if (view->gpuTexture->glRenderbuffer == 0) {
                 GL_CHECK(glGenRenderbuffers(1, &view->gpuTexture->glRenderbuffer));
-                renderBufferStorage(GLES3Device::getInstance(), texture);
+                renderBufferStorage(GLES3Device::getInstance(), texture, true);
             }
             GL_CHECK(glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, attachment, GL_RENDERBUFFER, texture->glRenderbuffer));
         } else {
@@ -3231,12 +3374,16 @@ void GLES3GPUFramebufferObject::finalize(GLES3GPUStateCache *cache) {
                 break;
         }
     }
+    CC_GLES3_MEM_TRACK(onFramebufferFinalize(ownerFBO, handle, isResolveFBO, false, status));
 }
 
 void GLES3GPUFramebufferObject::destroy(GLES3GPUStateCache *cache, GLES3GPUFramebufferCacheMap *framebufferCacheMap) {
     if (swapchain) {
         swapchain = nullptr;
     } else {
+        if (handle) {
+            CC_GLES3_MEM_TRACK(onFramebufferDestroyGL(ownerFBO, handle, isResolveFBO));
+        }
         if (cache->glDrawFramebuffer == handle) {
             GL_CHECK(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0));
             cache->glDrawFramebuffer = 0;

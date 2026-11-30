@@ -34,6 +34,7 @@
 
 #include "GLES3Std.h"
 #include "GLES3Wrangler.h"
+#include "GLES3GPUMemoryTracker.h"
 namespace cc {
 namespace gfx {
 
@@ -118,6 +119,10 @@ struct GLES3GPUBuffer {
     GLuint glOffset = 0;
     uint8_t *buffer = nullptr;
     DrawInfoList indirects;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    uint32_t diagTypedID = 0;
+    bool diagFirstUploaded{false};
+#endif
 };
 using GLES3GPUBufferList = ccstd::vector<GLES3GPUBuffer *>;
 
@@ -148,6 +153,10 @@ struct GLES3GPUTexture {
     GLenum glMinFilter{0};
     GLenum glMagFilter{0};
     GLES3GPUSwapchain *swapchain{nullptr};
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    uint32_t diagTypedID{0};
+    bool diagFirstUploaded{false};
+#endif
 };
 
 struct GLES3GPUTextureView {
@@ -293,6 +302,9 @@ struct GLES3GPUShader {
     GLES3GPUUniformBufferList glBuffers;
     GLES3GPUUniformSamplerTextureList glSamplerTextures;
     GLES3GPUUniformStorageImageList glImages;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    uint32_t diagTypedID = 0;
+#endif
 };
 
 struct GLES3GPUAttribute {
@@ -358,6 +370,10 @@ struct GLES3GPUFramebufferObject {
     void processStore(GLenum target);
     void destroy(GLES3GPUStateCache *cache, GLES3GPUFramebufferCacheMap *framebufferCacheMap);
     GLuint getHandle() const { return swapchain != nullptr ? swapchain->glFramebuffer : handle; }
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    GLES3GPUFramebuffer *ownerFBO{nullptr};
+    bool isResolveFBO{false};
+#endif
 
     using Reference = std::pair<const GLES3GPUTextureView*, GLint>;
 
@@ -386,6 +402,9 @@ public:
     std::vector<std::pair<uint32_t, uint32_t>> colorBlitPairs;
     GLES3GPUFramebufferObject framebuffer;
     GLES3GPUFramebufferObject resolveFramebuffer;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    uint32_t diagTypedID{0};
+#endif
 };
 
 struct GLES3GPUDescriptorSetLayout {
@@ -618,6 +637,7 @@ public:
             CC_ASSERT_EQ(status, GL_FRAMEBUFFER_COMPLETE);
 
             cacheMap[glResource][mipLevel].glFramebuffer = glFramebuffer;
+            CC_GLES3_MEM_TRACK(onInternalCacheFBOChange("CACHE_FBO_CREATE", glFramebuffer, glResource, isTexture, mipLevel));
         }
 
         return cacheMap[glResource][mipLevel].glFramebuffer;
@@ -636,6 +656,7 @@ public:
                     GL_CHECK(glBindFramebuffer(GL_FRAMEBUFFER, 0));
                     _cache->glDrawFramebuffer = _cache->glReadFramebuffer = 0;
                 }
+                CC_GLES3_MEM_TRACK(onInternalCacheFBOChange("CACHE_FBO_DELETE", record.glFramebuffer, glResource, isTexture, 0U));
                 GL_CHECK(glDeleteFramebuffers(1, &record.glFramebuffer));
             }
             cacheMap.erase(glResource);

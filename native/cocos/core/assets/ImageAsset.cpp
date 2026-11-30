@@ -27,6 +27,7 @@
 #include "platform/Image.h"
 
 #include "base/Log.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 
 namespace cc {
 
@@ -37,6 +38,7 @@ ImageAsset::~ImageAsset() {
 }
 
 void ImageAsset::setNativeAsset(const ccstd::any &obj) {
+    CC_GFX_MEM_DIAG_SCOPE("asset_image", _uuid, _url, "setNativeAsset");
     if (obj.has_value()) {
         auto **pImage = const_cast<Image **>(ccstd::any_cast<Image *>(&obj));
         if (pImage != nullptr) {
@@ -74,6 +76,7 @@ IntrusivePtr<ImageAsset> ImageAsset::extractMipmap0() {
     res->_height = _height;
     res->_format = _format;
     res->_uuid = _uuid;
+    res->_url = _url;
     res->_data = _data;
 
     return res;
@@ -94,6 +97,7 @@ std::vector<IntrusivePtr<ImageAsset>> ImageAsset::extractMipmaps() {
             mipmap->_height = height;
             mipmap->_format = _format;
             mipmap->_uuid = _uuid;
+            mipmap->_url = _url;
 
             offset += mipmapSize;
             width = std::max(width >> 1, 1U);

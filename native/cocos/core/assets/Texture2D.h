@@ -200,6 +200,9 @@ public:
 
     bool validate() const override;
 
+protected:
+    ccstd::string getDiagSourceName() const override;
+
 private:
     void setMipmapParams(const ccstd::vector<IntrusivePtr<ImageAsset>> &value);
 

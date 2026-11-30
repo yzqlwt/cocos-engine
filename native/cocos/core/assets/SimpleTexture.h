@@ -153,6 +153,7 @@ protected:
     void tryDestroyTextureView();
     void notifyTextureUpdated();
     void setMipRangeInternal(uint32_t baseLevel, uint32_t maxLevel);
+    virtual ccstd::string getDiagSourceName() const;
 
     IntrusivePtr<gfx::Texture> _gfxTexture;
     IntrusivePtr<gfx::Texture> _gfxTextureView;

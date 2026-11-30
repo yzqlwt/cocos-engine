@@ -34,6 +34,7 @@
 #include "math/Quaternion.h"
 #include "math/Utils.h"
 #include "renderer/gfx-base/GFXDevice.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 
 #include <algorithm>
 #include <numeric>
@@ -441,6 +442,7 @@ const Mesh::JointBufferIndicesType &Mesh::getJointBufferIndices() {
 }
 
 void Mesh::initialize() {
+    CC_GFX_MEM_DIAG_SCOPE("asset_mesh", _uuid, !_name.empty() ? _name : _nativeUrl, "initialize");
     if (_initialized) {
         return;
     }
@@ -464,6 +466,7 @@ void Mesh::initialize() {
         gfx::BufferList vertexBuffers;
 
         for (const auto &vertexBundle : _struct.vertexBundles) {
+            CC_GFX_MEM_DIAG_SCOPE("asset_mesh", _uuid, !_name.empty() ? _name : _nativeUrl, "vb");
             auto *vertexBuffer = device->createBuffer({gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
                                                        gfx::MemoryUsageBit::DEVICE,
                                                        vertexBundle.view.length,
@@ -477,6 +480,7 @@ void Mesh::initialize() {
             gfx::Buffer *indexBuffer = nullptr;
 
             if (indexView.has_value()) {
+                CC_GFX_MEM_DIAG_SCOPE("asset_mesh", _uuid, !_name.empty() ? _name : _nativeUrl, "ib");
                 indexBuffer = device->createBuffer({gfx::BufferUsageBit::INDEX | gfx::BufferUsageBit::TRANSFER_DST,
                                                     gfx::MemoryUsageBit::DEVICE,
                                                     indexView.value().length,
@@ -549,6 +553,7 @@ void Mesh::initialize() {
 #endif
                 }
 
+                CC_GFX_MEM_DIAG_SCOPE("asset_mesh", _uuid, !_name.empty() ? _name : _nativeUrl, "ib");
                 indexBuffer = gfxDevice->createBuffer(gfx::BufferInfo{
                     gfx::BufferUsageBit::INDEX,
                     gfx::MemoryUsageBit::DEVICE,
@@ -629,6 +634,7 @@ void Mesh::assign(const IStruct &structInfo, const Uint8Array &data) {
 }
 
 void Mesh::reset(ICreateInfo &&info) {
+    CC_GFX_MEM_DIAG_SCOPE("asset_mesh", _uuid, !_name.empty() ? _name : _nativeUrl, "reset");
     destroyRenderingMesh();
     _struct = std::move(info.structInfo);
     _data = std::move(info.data);
@@ -1410,6 +1416,7 @@ gfx::BufferList Mesh::createVertexBuffers(gfx::Device *gfxDevice, ArrayBuffer *d
     gfx::BufferList buffers;
     buffers.reserve(_struct.vertexBundles.size());
     for (const auto &vertexBundle : _struct.vertexBundles) {
+        CC_GFX_MEM_DIAG_SCOPE("asset_mesh", _uuid, !_name.empty() ? _name : _nativeUrl, "vb");
         auto *vertexBuffer = gfxDevice->createBuffer({gfx::BufferUsageBit::VERTEX,
                                                       gfx::MemoryUsageBit::DEVICE,
                                                       vertexBundle.view.length,

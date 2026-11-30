@@ -27,6 +27,7 @@
 #include "core/platform/Debug.h"
 #include "core/platform/Macro.h"
 #include "renderer/gfx-base/GFXDevice.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 
 namespace cc {
 
@@ -158,6 +159,10 @@ void SimpleTexture::createTexture(gfx::Device *device) {
     //        return;
     //    }
 
+    CC_GFX_MEM_DIAG_SCOPE(textureCreateInfo.type == gfx::TextureType::CUBE ? "asset_cube" : "asset_texture",
+                          _uuid,
+                          getDiagSourceName(),
+                          "main_tex");
     auto *texture = device->createTexture(textureCreateInfo);
     _textureWidth = textureCreateInfo.width;
     _textureHeight = textureCreateInfo.height;
@@ -183,11 +188,17 @@ gfx::Texture *SimpleTexture::createTextureView(gfx::Device *device) {
     //        return;
     //    }
 
+    CC_GFX_MEM_DIAG_SCOPE("asset_tex_view", _uuid, getDiagSourceName(), "mip_view");
     return device->createTexture(textureViewCreateInfo);
+}
+
+ccstd::string SimpleTexture::getDiagSourceName() const {
+    return !_name.empty() ? _name : _nativeUrl;
 }
 
 void SimpleTexture::tryDestroyTexture() {
     if (_gfxTexture != nullptr) {
+        CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::TEXTURE, _gfxTexture->getTypedID(), "SimpleTexture::tryDestroyTexture");
         _gfxTexture->destroy();
         _gfxTexture = nullptr;
 
@@ -197,6 +208,7 @@ void SimpleTexture::tryDestroyTexture() {
 
 void SimpleTexture::tryDestroyTextureView() {
     if (_gfxTextureView != nullptr) {
+        CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::TEXTURE, _gfxTextureView->getTypedID(), "SimpleTexture::tryDestroyTextureView");
         _gfxTextureView->destroy();
         _gfxTextureView = nullptr;
 

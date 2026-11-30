@@ -25,6 +25,7 @@
 #include "BitmapFont.h"
 #include "base/Log.h"
 #include "gfx-base/GFXDevice.h"
+#include "gfx-base/GFXGPUMemoryDiag.h"
 #include "platform/Image.h"
 #include "tinyxml2/tinyxml2.h"
 
@@ -165,6 +166,7 @@ gfx::Texture *BitmapFontFace::loadTexture(const ccstd::string &path) {
     auto height = static_cast<uint32_t>(image->getHeight());
 
     auto *device = gfx::Device::getInstance();
+    CC_GFX_MEM_DIAG_SCOPE("font_bmfont", "", path, "atlas");
     auto *texture = device->createTexture({gfx::TextureType::TEX2D,
                                            gfx::TextureUsageBit::SAMPLED | gfx::TextureUsageBit::TRANSFER_DST,
                                            gfx::Format::R8,
