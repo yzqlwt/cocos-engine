@@ -19,6 +19,7 @@ cc_set_if_undefined(USE_SE_NAPI              OFF)
 cc_set_if_undefined(USE_SE_JSVM              OFF)
 cc_set_if_undefined(USE_V8_DEBUGGER          ON)
 cc_set_if_undefined(USE_V8_DEBUGGER_FORCE    OFF)
+cc_set_if_undefined(CC_USE_GLES3_GPU_MEM_DIAG OFF)
 cc_set_if_undefined(USE_SOCKET               ON)
 cc_set_if_undefined(USE_AUDIO                ON)
 cc_set_if_undefined(USE_EDIT_BOX             ON)
@@ -963,6 +964,9 @@ cocos_source_files(MODULE ccunzip
 
 ##### memory
 cocos_source_files(
+                 cocos/base/memory/CPUMemDiag.cpp
+                 cocos/base/memory/CPUMemDiag.h
+                 cocos/base/memory/MemoryDiagLog.h
                  cocos/base/memory/Memory.h
                  cocos/base/memory/MemoryHook.cpp
                  cocos/base/memory/MemoryHook.h
@@ -3421,6 +3425,7 @@ function(cc_apply_definations target)
         $<IF:$<BOOL:${USE_EDIT_BOX}>,CC_USE_EDITBOX=1,CC_USE_EDITBOX=0>
         # USE_V8_DEBUGGER = USE_V8_DEBUGGER && (in_debug_mode OR USE_V8_DEBUGGER_FORCEON)
         $<IF:$<AND:$<OR:$<CONFIG:Debug>,$<BOOL:${USE_V8_DEBUGGER_FORCE}>>,$<BOOL:${USE_V8_DEBUGGER}>>,USE_V8_DEBUGGER=1,USE_V8_DEBUGGER=0>
+        $<IF:$<AND:$<BOOL:${CC_USE_GLES3}>,$<BOOL:${CC_USE_GLES3_GPU_MEM_DIAG}>>,CC_USE_GLES3_GPU_MEM_DIAG=1,CC_USE_GLES3_GPU_MEM_DIAG=0>
         $<IF:$<BOOL:${USE_MIDDLEWARE}>,CC_USE_MIDDLEWARE=1,CC_USE_MIDDLEWARE=0>
         $<IF:$<BOOL:${USE_SPINE}>,CC_USE_SPINE=1,CC_USE_SPINE=0>
         $<IF:$<BOOL:${USE_SPINE_3_8}>,CC_USE_SPINE_3_8=1,CC_USE_SPINE_3_8=0>
@@ -3455,6 +3460,17 @@ endfunction()
 
 # setup default flags
 cc_apply_definations(${ENGINE_NAME})
+
+if(ANDROID AND CC_USE_GLES3 AND CC_USE_GLES3_GPU_MEM_DIAG)
+    target_link_options(${ENGINE_NAME} PUBLIC
+        -Wl,--wrap=malloc
+        -Wl,--wrap=calloc
+        -Wl,--wrap=realloc
+        -Wl,--wrap=free
+        -Wl,--wrap=memalign
+        -Wl,--wrap=posix_memalign
+    )
+endif()
 
 if(USE_MODULES)
     cc_apply_definations(ccmath)
