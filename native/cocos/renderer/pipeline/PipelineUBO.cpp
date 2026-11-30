@@ -30,6 +30,7 @@
 #include "application/ApplicationManager.h"
 #include "core/Root.h"
 #include "gfx-base/GFXDevice.h"
+#include "gfx-base/GFXGPUMemoryDiag.h"
 #include "renderer/pipeline/shadow/CSMLayers.h"
 #include "scene/Camera.h"
 #include "scene/DirectionalLight.h"
@@ -446,52 +447,70 @@ void PipelineUBO::activate(gfx::Device *device, RenderPipeline *pipeline) {
 
     auto *descriptorSet = pipeline->getDescriptorSet();
     initCombineSignY();
-    auto *globalUBO = _device->createBuffer({
-        gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
-        gfx::MemoryUsageBit::HOST | gfx::MemoryUsageBit::DEVICE,
-        UBOGlobal::SIZE,
-        UBOGlobal::SIZE,
-        gfx::BufferFlagBit::NONE,
-    });
+    gfx::Buffer *globalUBO = nullptr;
+    {
+        CC_GFX_MEM_DIAG_SCOPE("pipeline_ubo", "", "UBOGlobal", "ubo");
+        globalUBO = _device->createBuffer({
+            gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
+            gfx::MemoryUsageBit::HOST | gfx::MemoryUsageBit::DEVICE,
+            UBOGlobal::SIZE,
+            UBOGlobal::SIZE,
+            gfx::BufferFlagBit::NONE,
+        });
+    }
     descriptorSet->bindBuffer(UBOGlobal::BINDING, globalUBO);
     _ubos.push_back(globalUBO);
 
     _alignedCameraUBOSize = utils::alignTo(UBOCamera::SIZE, _device->getCapabilities().uboOffsetAlignment);
 
-    _cameraBuffer = _device->createBuffer({
-        gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
-        gfx::MemoryUsageBit::HOST | gfx::MemoryUsageBit::DEVICE,
-        _alignedCameraUBOSize,
-        _alignedCameraUBOSize,
-    });
+    {
+        CC_GFX_MEM_DIAG_SCOPE("pipeline_ubo", "", "UBOCamera", "ubo");
+        _cameraBuffer = _device->createBuffer({
+            gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
+            gfx::MemoryUsageBit::HOST | gfx::MemoryUsageBit::DEVICE,
+            _alignedCameraUBOSize,
+            _alignedCameraUBOSize,
+        });
+    }
     _ubos.push_back(_cameraBuffer);
     _cameraUBOs.resize(_alignedCameraUBOSize / sizeof(float));
 
-    _cameraBufferView = _device->createBuffer({
-        _cameraBuffer,
-        0,
-        UBOCamera::SIZE,
-    });
+    {
+        CC_GFX_MEM_DIAG_SCOPE("pipeline_ubo", "", "UBOCameraView", "ubo_view");
+        _cameraBufferView = _device->createBuffer({
+            _cameraBuffer,
+            0,
+            UBOCamera::SIZE,
+        });
+    }
     descriptorSet->bindBuffer(UBOCamera::BINDING, _cameraBufferView);
     _ubos.push_back(_cameraBufferView);
 
-    auto *shadowUBO = _device->createBuffer({
-        gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
-        gfx::MemoryUsageBit::DEVICE,
-        UBOShadow::SIZE,
-        UBOShadow::SIZE,
-        gfx::BufferFlagBit::NONE,
-    });
+    gfx::Buffer *shadowUBO = nullptr;
+    {
+        CC_GFX_MEM_DIAG_SCOPE("pipeline_ubo", "", "UBOShadow", "ubo");
+        shadowUBO = _device->createBuffer({
+            gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
+            gfx::MemoryUsageBit::DEVICE,
+            UBOShadow::SIZE,
+            UBOShadow::SIZE,
+            gfx::BufferFlagBit::NONE,
+        });
+    }
     descriptorSet->bindBuffer(UBOShadow::BINDING, shadowUBO);
     _ubos.push_back(shadowUBO);
 
-    auto *csmUBO = _device->createBuffer({
-        gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
-        gfx::MemoryUsageBit::DEVICE,
-        UBOCSM::SIZE,
-        UBOCSM::SIZE,
-        gfx::BufferFlagBit::NONE,
-    });
+    gfx::Buffer *csmUBO = nullptr;
+    {
+        CC_GFX_MEM_DIAG_SCOPE("pipeline_ubo", "", "UBOCSM", "ubo");
+        csmUBO = _device->createBuffer({
+            gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
+            gfx::MemoryUsageBit::DEVICE,
+            UBOCSM::SIZE,
+            UBOCSM::SIZE,
+            gfx::BufferFlagBit::NONE,
+        });
+    }
     descriptorSet->bindBuffer(UBOCSM::BINDING, csmUBO);
     _ubos.push_back(csmUBO);
 

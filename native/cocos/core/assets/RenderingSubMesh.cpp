@@ -32,6 +32,7 @@
 #include "math/Vec3.h"
 #include "renderer/gfx-base/GFXBuffer.h"
 #include "renderer/gfx-base/GFXDevice.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 
 namespace cc {
 
@@ -267,13 +268,25 @@ void RenderingSubMesh::enableVertexIdChannel(gfx::Device *device) {
 }
 
 bool RenderingSubMesh::destroy() {
+    for (const auto &vb : _vertexBuffers) {
+        if (vb != nullptr) {
+            CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::BUFFER, vb->getTypedID(), "RenderingSubMesh::destroy");
+        }
+    }
+    if (_indexBuffer != nullptr && _isOwnerOfIndexBuffer) {
+        CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::BUFFER, _indexBuffer->getTypedID(), "RenderingSubMesh::destroy");
+    }
     _vertexBuffers.clear();
     _indexBuffer = nullptr;
     _indirectBuffer = nullptr;
 
     if (!_jointMappedBuffers.empty() && !_jointMappedBufferIndices.empty()) {
         for (uint32_t index : _jointMappedBufferIndices) {
-            _jointMappedBuffers.at(index)->destroy();
+            auto *jb = _jointMappedBuffers.at(index);
+            if (jb != nullptr) {
+                CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::BUFFER, jb->getTypedID(), "RenderingSubMesh::destroy");
+                jb->destroy();
+            }
         }
         _jointMappedBuffers.clear();
         _jointMappedBufferIndices.clear();
@@ -332,6 +345,10 @@ const gfx::BufferList &RenderingSubMesh::getJointMappedBuffers() {
                 },
                 jointFormat, jointOffset, bundle.view.length, bundle.view.stride, &dataView);
 
+            CC_GFX_MEM_DIAG_SCOPE("asset_submesh",
+                                  _mesh ? _mesh->getUuid() : "",
+                                  _mesh ? (!_mesh->_name.empty() ? _mesh->_name : _mesh->getNativeUrl()) : "SubMesh",
+                                  "joint_vb");
             auto *buffer = device->createBuffer(gfx::BufferInfo{
                 gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
                 gfx::MemoryUsageBit::DEVICE,
@@ -366,6 +383,10 @@ gfx::Buffer *RenderingSubMesh::allocVertexIdBuffer(gfx::Device *device) {
     }
 
     uint32_t vertexIdxByteLength = sizeof(float) * vertexCount;
+    CC_GFX_MEM_DIAG_SCOPE("asset_submesh",
+                          _mesh ? _mesh->getUuid() : "",
+                          _mesh ? (!_mesh->_name.empty() ? _mesh->_name : _mesh->getNativeUrl()) : "SubMesh",
+                          "vertex_id_vb");
     gfx::Buffer *vertexIdBuffer = device->createBuffer({
         gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
         gfx::MemoryUsageBit::DEVICE,

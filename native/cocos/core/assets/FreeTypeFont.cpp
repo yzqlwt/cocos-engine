@@ -31,6 +31,7 @@
 #include <cstdint>
 #include "base/Log.h"
 #include "gfx-base/GFXDevice.h"
+#include "gfx-base/GFXGPUMemoryDiag.h"
 
 namespace cc {
 
@@ -262,6 +263,7 @@ const FontGlyph *FreeTypeFontFace::loadGlyph(uint32_t code) {
 
 void FreeTypeFontFace::createTexture(uint32_t width, uint32_t height) {
     auto *device = gfx::Device::getInstance();
+    CC_GFX_MEM_DIAG_SCOPE("font_ttf", "", _font ? _font->getPath() : "FreeTypeFont", "page_" + std::to_string(_textures.size()));
     auto *texture = device->createTexture({gfx::TextureType::TEX2D,
                                            gfx::TextureUsageBit::SAMPLED | gfx::TextureUsageBit::TRANSFER_DST,
                                            gfx::Format::R8,

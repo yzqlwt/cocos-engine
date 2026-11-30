@@ -534,6 +534,170 @@ const char *glInternalFmtToName(GLenum fmt) noexcept {
     }
 }
 
+bool skipJsonWs(const std::string &json, size_t &pos) {
+    while (pos < json.size()) {
+        const char c = json[pos];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            ++pos;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool readJsonString(const std::string &json, size_t &pos, ccstd::string &out) {
+    if (!skipJsonWs(json, pos) || json[pos] != '"') {
+        return false;
+    }
+    ++pos;
+    out.clear();
+    while (pos < json.size()) {
+        const char c = json[pos++];
+        if (c == '"') {
+            return true;
+        }
+        if (c == '\\' && pos < json.size()) {
+            const char esc = json[pos++];
+            switch (esc) {
+                case '"': out.push_back('"'); break;
+                case '\\': out.push_back('\\'); break;
+                case '/': out.push_back('/'); break;
+                case 'n': out.push_back('\n'); break;
+                case 'r': out.push_back('\r'); break;
+                case 't': out.push_back('\t'); break;
+                default: out.push_back(esc); break;
+            }
+        } else {
+            out.push_back(c);
+        }
+    }
+    return false;
+}
+
+bool findJsonMemberStart(const std::string &json, const char *key, size_t &outValuePos) {
+    const std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    while (pos != std::string::npos) {
+        size_t p = pos + needle.size();
+        if (skipJsonWs(json, p) && p < json.size() && json[p] == ':') {
+            ++p;
+            if (skipJsonWs(json, p)) {
+                outValuePos = p;
+                return true;
+            }
+        }
+        pos = json.find(needle, pos + 1);
+    }
+    return false;
+}
+
+void parseBundleConfigJson(const std::string &json, std::unordered_map<ccstd::string, ccstd::string> &uuidToPath) {
+    ccstd::string bundleName = "bundle";
+    size_t p = 0;
+    if (findJsonMemberStart(json, "name", p)) {
+        ccstd::string parsedName;
+        if (readJsonString(json, p, parsedName) && !parsedName.empty()) {
+            bundleName = parsedName;
+        }
+    }
+
+    std::vector<ccstd::string> uuids;
+    if (findJsonMemberStart(json, "uuids", p) && p < json.size() && json[p] == '[') {
+        ++p;
+        while (skipJsonWs(json, p) && p < json.size()) {
+            if (json[p] == ']') {
+                break;
+            }
+            if (json[p] == '"') {
+                ccstd::string u;
+                if (!readJsonString(json, p, u)) {
+                    break;
+                }
+                uuids.push_back(std::move(u));
+            } else {
+                ++p;
+            }
+            if (skipJsonWs(json, p) && p < json.size() && json[p] == ',') {
+                ++p;
+            }
+        }
+    }
+
+    if (findJsonMemberStart(json, "paths", p) && p < json.size() && json[p] == '{') {
+        ++p;
+        while (skipJsonWs(json, p) && p < json.size()) {
+            if (json[p] == '}') {
+                break;
+            }
+            if (json[p] != '"') {
+                ++p;
+                continue;
+            }
+            ccstd::string key;
+            if (!readJsonString(json, p, key)) {
+                break;
+            }
+            if (!skipJsonWs(json, p) || json[p] != ':') {
+                break;
+            }
+            ++p;
+            if (!skipJsonWs(json, p) || p >= json.size() || json[p] != '[') {
+                // Skip non-array value conservatively
+                while (p < json.size() && json[p] != ',' && json[p] != '}') {
+                    ++p;
+                }
+            } else {
+                ++p;
+                ccstd::string assetPath;
+                if (skipJsonWs(json, p) && p < json.size() && json[p] == '"') {
+                    readJsonString(json, p, assetPath);
+                }
+                int depth = 1;
+                bool inStr = false;
+                while (p < json.size() && depth > 0) {
+                    const char ch = json[p++];
+                    if (inStr) {
+                        if (ch == '\\' && p < json.size()) {
+                            ++p;
+                        } else if (ch == '"') {
+                            inStr = false;
+                        }
+                    } else {
+                        if (ch == '"') {
+                            inStr = true;
+                        } else if (ch == '[') {
+                            ++depth;
+                        } else if (ch == ']') {
+                            --depth;
+                        }
+                    }
+                }
+                if (!assetPath.empty() && !key.empty()) {
+                    ccstd::string resolvedUuid = key;
+                    bool isNumeric = true;
+                    for (char ch : key) {
+                        if (ch < '0' || ch > '9') {
+                            isNumeric = false;
+                            break;
+                        }
+                    }
+                    if (isNumeric) {
+                        const size_t idx = static_cast<size_t>(std::strtoull(key.c_str(), nullptr, 10));
+                        if (idx < uuids.size()) {
+                            resolvedUuid = uuids[idx];
+                        }
+                    }
+                    uuidToPath.emplace(resolvedUuid, bundleName + ":" + assetPath);
+                }
+            }
+            if (skipJsonWs(json, p) && p < json.size() && json[p] == ',') {
+                ++p;
+            }
+        }
+    }
+}
+
 constexpr uint64_t kProcSampleIntervalNs = 1000000000;
 constexpr size_t kMaxResourceDetails = 20;
 
@@ -746,6 +910,9 @@ struct GLES3GPUMemoryTracker::Impl {
     std::unordered_map<const void *, ActiveStorageRecord> activeStorages;
     std::unordered_map<uint32_t, ActiveSurfaceRecord> activeSurfaces;
 
+    bool bundleConfigLoaded{false};
+    std::unordered_map<ccstd::string, ccstd::string> uuidToAssetPath;
+
     bool baselineCaptured{false};
     ProcMemorySnapshot prevProcSnap;
     int64_t lastCpuDumpLiveBytes{0};
@@ -762,9 +929,74 @@ struct GLES3GPUMemoryTracker::Impl {
         }
     }
 
+    void ensureBundlePathsLoadedLocked() {
+        if (bundleConfigLoaded) {
+            return;
+        }
+        auto *fu = FileUtils::getInstance();
+        if (fu == nullptr) {
+            return;
+        }
+        bundleConfigLoaded = true;
+
+        std::vector<ccstd::string> candidates = {
+            "assets/resources/cc.config.json",
+            "assets/main/cc.config.json",
+            "assets/internal/cc.config.json",
+            "assets/start-scene/cc.config.json",
+            "resources/cc.config.json",
+            "main/cc.config.json",
+            "internal/cc.config.json",
+            "start-scene/cc.config.json",
+        };
+        for (const auto &path : candidates) {
+            if (!fu->isFileExist(path)) {
+                continue;
+            }
+            std::string jsonStr;
+            if (fu->getContents(path, &jsonStr) == FileUtils::Status::OK && !jsonStr.empty()) {
+                parseBundleConfigJson(jsonStr, uuidToAssetPath);
+            }
+        }
+        if (!uuidToAssetPath.empty()) {
+            CC_LOG_INFO("[GPUMemDiag] Loaded %zu asset UUID->path entries from bundle configs", uuidToAssetPath.size());
+        }
+    }
+
+    ccstd::string lookupAssetPathLocked(const ccstd::string &uuid) {
+        if (uuid.empty()) {
+            return {};
+        }
+        ensureBundlePathsLoadedLocked();
+        if (auto it = uuidToAssetPath.find(uuid); it != uuidToAssetPath.end()) {
+            return it->second;
+        }
+        const size_t atPos = uuid.find('@');
+        if (atPos != ccstd::string::npos) {
+            const ccstd::string base = uuid.substr(0, atPos);
+            if (auto it = uuidToAssetPath.find(base + "@6c48a"); it != uuidToAssetPath.end()) {
+                return it->second;
+            }
+            if (auto it = uuidToAssetPath.find(base); it != uuidToAssetPath.end()) {
+                return it->second;
+            }
+        } else {
+            if (auto it = uuidToAssetPath.find(uuid + "@6c48a"); it != uuidToAssetPath.end()) {
+                return it->second;
+            }
+        }
+        return {};
+    }
+
     ccstd::string resolveReadableNameLocked(const ObjectMetadata *meta) {
         if (meta == nullptr) {
             return "untagged";
+        }
+        if (!meta->uuid.empty()) {
+            const ccstd::string mapped = lookupAssetPathLocked(meta->uuid);
+            if (!mapped.empty()) {
+                return mapped;
+            }
         }
         if (!meta->name.empty()) {
             return meta->name;
@@ -1188,6 +1420,16 @@ namespace {
 GLES3GPUMemoryTracker::Impl &trackerImpl() {
     static GLES3GPUMemoryTracker::Impl *impl = []() {
         auto *instance = new GLES3GPUMemoryTracker::Impl();
+        GPUMemDiagBridge::registerAssetReleaseHandler([](ObjectType type, uint32_t typedID, const char *reason) {
+            auto &st = trackerImpl();
+            std::lock_guard<std::mutex> lock(st.mutex);
+            GLES3GPUMemoryTracker::Impl::EventFields f;
+            f.event = "ASSET_RELEASE";
+            f.objType = type;
+            f.typedID = typedID;
+            f.reason = reason;
+            st.writeEventLocked(f, false);
+        });
         return instance;
     }();
     return *impl;
@@ -1676,6 +1918,12 @@ void GLES3GPUMemoryTracker::onObjectConstruct(ObjectType type, uint32_t typedID)
         meta.uuid = tag->ownerUUID;
         meta.name = tag->name;
         meta.usageDetail = tag->usageDetail;
+    }
+    if (!meta.uuid.empty()) {
+        const ccstd::string mapped = st.lookupAssetPathLocked(meta.uuid);
+        if (!mapped.empty()) {
+            meta.name = mapped;
+        }
     }
 }
 

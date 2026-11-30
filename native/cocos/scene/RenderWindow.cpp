@@ -29,6 +29,7 @@
 #include "platform/interfaces/modules/Device.h"
 #include "renderer/gfx-base/GFXDevice.h"
 #include "renderer/gfx-base/GFXFramebuffer.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 #include "renderer/gfx-base/GFXSwapchain.h"
 #include "renderer/gfx-base/GFXTexture.h"
 #include "scene/Camera.h"
@@ -105,9 +106,11 @@ bool RenderWindow::initialize(gfx::Device *device, IRenderWindowInfo &info) {
                 }
             }
 
+            CC_GFX_MEM_DIAG_SCOPE("render_window", "", !_title.empty() ? _title : _colorName, "color_att");
             _colorTextures.pushBack(device->createTexture(textureInfo));
         }
         if (info.renderPassInfo.depthStencilAttachment.format != gfx::Format::UNKNOWN) {
+            CC_GFX_MEM_DIAG_SCOPE("render_window", "", !_title.empty() ? _title : _depthStencilName, "ds_att");
             _depthStencilTexture = device->createTexture({gfx::TextureType::TEX2D,
                                                           gfx::TextureUsageBit::DEPTH_STENCIL_ATTACHMENT | gfx::TextureUsageBit::SAMPLED,
                                                           info.renderPassInfo.depthStencilAttachment.format,
@@ -122,6 +125,17 @@ bool RenderWindow::initialize(gfx::Device *device, IRenderWindowInfo &info) {
 
 void RenderWindow::destroy() {
     clearCameras();
+
+    if (_swapchain == nullptr) {
+        for (const auto *tex : _colorTextures) {
+            if (tex != nullptr) {
+                CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::TEXTURE, tex->getTypedID(), "RenderWindow::destroy");
+            }
+        }
+        if (_depthStencilTexture != nullptr) {
+            CC_GFX_MEM_DIAG_ASSET_RELEASE(gfx::ObjectType::TEXTURE, _depthStencilTexture->getTypedID(), "RenderWindow::destroy");
+        }
+    }
 
     // Gfx objects invoke destroy in VK\GL\MTL Object destructor.
     _frameBuffer = nullptr;
@@ -183,6 +197,7 @@ void RenderWindow::onNativeWindowResume(uint32_t windowId) {
 }
 
 void RenderWindow::generateFrameBuffer() {
+    CC_GFX_MEM_DIAG_SCOPE("render_window", "", !_title.empty() ? _title : _colorName, "fbo");
     _frameBuffer = gfx::Device::getInstance()->createFramebuffer(gfx::FramebufferInfo{
         _renderPass,
         _colorTextures.get(),

@@ -239,4 +239,15 @@ bool Texture2D::validate() const {
     return !_mipmaps.empty();
 }
 
+ccstd::string Texture2D::getDiagSourceName() const {
+    ccstd::string base = Super::getDiagSourceName();
+    if (!base.empty()) {
+        return base;
+    }
+    if (!_mipmaps.empty() && _mipmaps[0] != nullptr) {
+        return _mipmaps[0]->getUrl();
+    }
+    return {};
+}
+
 } // namespace cc

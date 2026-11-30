@@ -28,6 +28,7 @@
 #include "core/Root.h"
 #include "core/scene-graph/Scene.h"
 #include "editor-support/MiddlewareManager.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 #include "renderer/pipeline/Define.h"
 #include "scene/Pass.h"
 
@@ -741,20 +742,28 @@ void Batcher2d::createClearModel() {
         _maskClearModel = Root::getInstance()->createModel<scene::Model>();
         uint32_t stride = 12; // vfmt
 
-        auto* vertexBuffer = _device->createBuffer({
-            gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
-            gfx::MemoryUsageBit::DEVICE,
-            4 * stride,
-            stride,
-        });
+        gfx::Buffer* vertexBuffer = nullptr;
+        {
+            CC_GFX_MEM_DIAG_SCOPE("ui_batch", "", "MaskClearModel", "vb");
+            vertexBuffer = _device->createBuffer({
+                gfx::BufferUsageBit::VERTEX | gfx::BufferUsageBit::TRANSFER_DST,
+                gfx::MemoryUsageBit::DEVICE,
+                4 * stride,
+                stride,
+            });
+        }
         const float vertices[] = {-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0};
         vertexBuffer->update(vertices);
-        auto* indexBuffer = _device->createBuffer({
-            gfx::BufferUsageBit::INDEX | gfx::BufferUsageBit::TRANSFER_DST,
-            gfx::MemoryUsageBit::DEVICE,
-            6 * sizeof(uint16_t),
-            sizeof(uint16_t),
-        });
+        gfx::Buffer* indexBuffer = nullptr;
+        {
+            CC_GFX_MEM_DIAG_SCOPE("ui_batch", "", "MaskClearModel", "ib");
+            indexBuffer = _device->createBuffer({
+                gfx::BufferUsageBit::INDEX | gfx::BufferUsageBit::TRANSFER_DST,
+                gfx::MemoryUsageBit::DEVICE,
+                6 * sizeof(uint16_t),
+                sizeof(uint16_t),
+            });
+        }
         const uint16_t indices[] = {0, 2, 1, 2, 1, 3};
         indexBuffer->update(indices);
 

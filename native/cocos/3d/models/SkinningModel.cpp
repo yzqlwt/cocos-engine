@@ -30,6 +30,7 @@
 #include "core/platform/Debug.h"
 #include "core/scene-graph/Node.h"
 #include "renderer/gfx-base/GFXBuffer.h"
+#include "renderer/gfx-base/GFXGPUMemoryDiag.h"
 #include "scene/Pass.h"
 #include "scene/RenderScene.h"
 
@@ -235,6 +236,7 @@ void SkinningModel::ensureEnoughBuffers(uint32_t count) {
         _buffers.resize(count);
         uint32_t length = pipeline::UBOSkinning::count;
         for (uint32_t i = 0; i < count; i++) {
+            CC_GFX_MEM_DIAG_SCOPE("skinning", "", "SkinningModel", "ubo");
             _buffers[i] = _device->createBuffer({
                 gfx::BufferUsageBit::UNIFORM | gfx::BufferUsageBit::TRANSFER_DST,
                 gfx::MemoryUsageBit::HOST | gfx::MemoryUsageBit::DEVICE,
@@ -277,6 +279,7 @@ void SkinningModel::initRealTimeJointTexture() {
         textureInfo.height = texHeight;
         textureInfo.usage = gfx::TextureUsageBit::STORAGE | gfx::TextureUsageBit::SAMPLED | gfx::TextureUsageBit::TRANSFER_SRC | gfx::TextureUsageBit::TRANSFER_DST;
         textureInfo.format = textureFormat;
+        CC_GFX_MEM_DIAG_SCOPE("skinning", "", "SkinningModel", "joint_tex");
         IntrusivePtr<gfx::Texture> texture = device->createTexture(textureInfo);
         _realTimeJointTexture->textures.push_back(texture);
     }

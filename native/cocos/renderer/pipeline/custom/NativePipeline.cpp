@@ -42,6 +42,7 @@
 #include "cocos/scene/SpotLight.h"
 #include "cocos/scene/DirectionalLight.h"
 #include "bindings/jswrapper/SeApi.h" // IWYU pragma: keep
+#include "cocos/renderer/gfx-base/GFXGPUMemoryDiag.h"
 #include "cocos/renderer/pipeline/custom/NativeUtils.h"
 
 #if CC_USE_DEBUG_RENDERER
@@ -1508,6 +1509,7 @@ bool NativePipeline::destroy() noexcept {
 }
 
 void NativePipeline::render(const ccstd::vector<scene::Camera *> &cameras) {
+    CC_GFX_MEM_DIAG_SCOPE("custom_pipeline", "", "NativePipeline", "render");
     std::ignore = cameras;
     const auto *sceneData = pipelineSceneData.get();
     auto *commandBuffer = device->getCommandBuffer();
