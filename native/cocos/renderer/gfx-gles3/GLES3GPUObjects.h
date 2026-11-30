@@ -302,6 +302,9 @@ struct GLES3GPUShader {
     GLES3GPUUniformBufferList glBuffers;
     GLES3GPUUniformSamplerTextureList glSamplerTextures;
     GLES3GPUUniformStorageImageList glImages;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    uint32_t diagTypedID = 0;
+#endif
 };
 
 struct GLES3GPUAttribute {

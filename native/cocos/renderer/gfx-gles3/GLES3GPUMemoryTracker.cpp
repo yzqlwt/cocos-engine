@@ -69,6 +69,9 @@
     #ifndef GL_FRAMEBUFFER
         #define GL_FRAMEBUFFER 0x8D40
     #endif
+    #ifndef GL_PROGRAM
+        #define GL_PROGRAM 0x82E2
+    #endif
     #ifndef GL_COMPRESSED_RGBA_ASTC_4x4_KHR
         #define GL_COMPRESSED_RGBA_ASTC_4x4_KHR           0x93B0
         #define GL_COMPRESSED_RGBA_ASTC_5x4_KHR           0x93B1
@@ -1939,6 +1942,55 @@ void GLES3GPUMemoryTracker::onInternalCacheFBOChange(const char *eventName,
     f.glType = "GL_FRAMEBUFFER";
     f.glName = fboHandle;
     f.specJson = &specStr;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onShaderProgramLinked(GLES3GPUShader *gpuShader, bool fromBinary, uint32_t binaryBytes) noexcept {
+    if (gpuShader == nullptr || gpuShader->glProgram == 0U) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+
+    const uint32_t objGen = st.nextGLObjectGen(GLNamespace::PROGRAM, gpuShader->glProgram);
+    ccstd::string shortName = gpuShader->name;
+    if (shortName.size() > 48) {
+        shortName = shortName.substr(0, 48);
+    }
+    std::ostringstream label;
+    label << "P#" << gpuShader->diagTypedID << ".g" << objGen << ":" << shortName;
+    st.applyGLObjectLabelLocked(GL_PROGRAM, gpuShader->glProgram, label.str());
+
+    std::ostringstream spec;
+    spec << "{\"shader_name\":"; appendJsonEscaped(spec, gpuShader->name);
+    spec << ",\"from_binary\":" << (fromBinary ? "true" : "false");
+    spec << ",\"program_binary_bytes\":" << binaryBytes << "}";
+    const ccstd::string specStr = spec.str();
+
+    Impl::EventFields f;
+    f.event = "SHADER_PROGRAM_LINKED";
+    f.objType = ObjectType::SHADER;
+    f.typedID = gpuShader->diagTypedID;
+    f.glType = "GL_PROGRAM";
+    f.glName = gpuShader->glProgram;
+    f.objGen = objGen;
+    f.storageGen = 1;
+    f.specJson = &specStr;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onShaderProgramDestroyGL(GLES3GPUShader *gpuShader) noexcept {
+    if (gpuShader == nullptr || gpuShader->glProgram == 0U) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    Impl::EventFields f;
+    f.event = "SHADER_PROGRAM_DELETE";
+    f.objType = ObjectType::SHADER;
+    f.typedID = gpuShader->diagTypedID;
+    f.glType = "GL_PROGRAM";
+    f.glName = gpuShader->glProgram;
     st.writeEventLocked(f, false);
 }
 

@@ -43,6 +43,7 @@ struct GLES3GPUBuffer;
 struct GLES3GPUTexture;
 struct GLES3GPUTextureView;
 struct GLES3GPUFramebuffer;
+struct GLES3GPUShader;
 struct GLES3GPUSwapchain;
 
 #if CC_USE_GLES3_GPU_MEM_DIAG
@@ -110,6 +111,9 @@ public:
                                   const GLES3GPUTextureView *view, GLint samples) noexcept;
     void onFramebufferDestroyGL(GLES3GPUFramebuffer *gpuFBO, GLuint fboHandle, bool isResolveFBO) noexcept;
     void onInternalCacheFBOChange(const char *eventName, GLuint fboHandle, GLuint targetResource, bool isTexture, uint32_t mipLevel) noexcept;
+    void onShaderProgramLinked(GLES3GPUShader *gpuShader, bool fromBinary, uint32_t binaryBytes) noexcept;
+    void onShaderProgramDestroyGL(GLES3GPUShader *gpuShader) noexcept;
+
     // Utility exposed for testing/inspection
     static uint64_t computeGLTextureStorageBytes(const GLES3GPUTexture *gpuTexture) noexcept;
 

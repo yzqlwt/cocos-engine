@@ -1234,10 +1234,27 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
 
 // NOLINTNEXTLINE(google-readability-function-size, readability-function-size)
 void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
+    bool fromBinary = true;
     if (!cmdFuncGLES3CreateProgramByBinary(device, gpuShader, pipelineLayout)) {
+        fromBinary = false;
         if (!cmdFuncGLES3CreateProgramBySource(device, gpuShader, pipelineLayout)) {
             return;
         }
+    }
+    {
+        uint32_t programBinaryBytes = 0;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+        if (gpuShader->glProgram) {
+            GLint binLen = 0;
+            glGetProgramiv(gpuShader->glProgram, GL_PROGRAM_BINARY_LENGTH, &binLen);
+            while (glGetError() != GL_NO_ERROR) {
+            }
+            if (binLen > 0) {
+                programBinaryBytes = static_cast<uint32_t>(binLen);
+            }
+        }
+#endif
+        CC_GLES3_MEM_TRACK(onShaderProgramLinked(gpuShader, fromBinary, programBinaryBytes));
     }
     CC_LOG_INFO("Shader '%s' compilation succeeded.", gpuShader->name.c_str());
 
@@ -1479,6 +1496,7 @@ void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GL
 }
 
 void cmdFuncGLES3DestroyShader(GLES3Device *device, GLES3GPUShader *gpuShader) {
+    CC_GLES3_MEM_TRACK(onShaderProgramDestroyGL(gpuShader));
     GLES3ObjectCache &gfxStateCache = device->stateCache()->gfxStateCache;
     if (gpuShader->glProgram) {
         if (device->stateCache()->glProgram == gpuShader->glProgram) {
