@@ -42,7 +42,9 @@
     #if CC_PLATFORM == CC_PLATFORM_ANDROID
         #include <cinttypes>
         #include <dlfcn.h>
+        #include <malloc.h>
         #include <sys/stat.h>
+        #include <sys/system_properties.h>
         #include <unistd.h>
     #endif
 
@@ -108,6 +110,7 @@ namespace gfx {
 
 namespace {
 
+using memoryDiag::formatKiB;
 using memoryDiag::formatSize;
 
 enum class GLNamespace : uint8_t {
@@ -454,6 +457,27 @@ ccstd::string readProcCmdlinePkg() {
     return pkg;
 }
 
+bool tryReadInt64File(const char *path, int64_t &outVal) {
+    FILE *fp = std::fopen(path, "rb");
+    if (!fp) {
+        return false;
+    }
+    char buf[64] = {0};
+    const size_t n = std::fread(buf, 1, sizeof(buf) - 1, fp);
+    std::fclose(fp);
+    if (n == 0) {
+        return false;
+    }
+    char *endPtr = nullptr;
+    errno = 0;
+    const long long parsed = std::strtoll(buf, &endPtr, 10);
+    if (errno != 0 || endPtr == buf) {
+        return false;
+    }
+    outVal = static_cast<int64_t>(parsed);
+    return true;
+}
+
 void ensureDirExists(const ccstd::string &dirPath) {
     ccstd::string accum;
     accum.reserve(dirPath.size());
@@ -509,6 +533,131 @@ const char *glInternalFmtToName(GLenum fmt) noexcept {
         default: return "GL_FMT";
     }
 }
+
+constexpr uint64_t kProcSampleIntervalNs = 1000000000;
+constexpr size_t kMaxResourceDetails = 20;
+
+template <class T>
+std::string jsonSample(std::optional<T> value) {
+    return value ? std::to_string(*value) : "null";
+}
+
+std::optional<int64_t> sampleDelta(std::optional<uint64_t> current, std::optional<uint64_t> previous) {
+    if (!current || !previous) {
+        return std::nullopt;
+    }
+    return static_cast<int64_t>(*current) - static_cast<int64_t>(*previous);
+}
+
+struct ProcMemorySnapshot {
+    uint64_t durationNs{0};
+    bool hasMaps{false};
+    std::optional<uint64_t> vmSizeKb;
+    std::optional<uint64_t> vmRssKb;
+    std::optional<uint64_t> rssAnonKb;
+    std::optional<uint64_t> rssFileKb;
+    std::optional<uint64_t> rssShmemKb;
+    std::optional<uint64_t> nativeHeapAllocBytes;
+    bool hasHgslKernel{false};
+    uint64_t hgslKernelBytes{0};
+    uint64_t hgslMappedBytes{0};
+    uint64_t grallocMappedBytes{0};
+    std::unordered_map<uint64_t, uint64_t> hgslDmabufByInode;
+};
+
+ProcMemorySnapshot sampleProcMemory(int64_t pid) {
+    const uint64_t started = nowMonotonicNs();
+    ProcMemorySnapshot snap;
+    #if CC_PLATFORM == CC_PLATFORM_ANDROID
+    if (FILE *fp = std::fopen("/proc/self/status", "rb")) {
+        char line[256];
+        while (std::fgets(line, sizeof(line), fp) != nullptr) {
+            unsigned long long val = 0;
+            if (std::sscanf(line, "VmSize: %llu kB", &val) == 1) {
+                snap.vmSizeKb = val;
+            } else if (std::sscanf(line, "VmRSS: %llu kB", &val) == 1) {
+                snap.vmRssKb = val;
+            } else if (std::sscanf(line, "RssAnon: %llu kB", &val) == 1) {
+                snap.rssAnonKb = val;
+            } else if (std::sscanf(line, "RssFile: %llu kB", &val) == 1) {
+                snap.rssFileKb = val;
+            } else if (std::sscanf(line, "RssShmem: %llu kB", &val) == 1) {
+                snap.rssShmemKb = val;
+            }
+        }
+        std::fclose(fp);
+    }
+
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    const struct mallinfo mi = mallinfo();
+    if (mi.uordblks >= 0) {
+        snap.nativeHeapAllocBytes = static_cast<uint64_t>(mi.uordblks);
+    }
+    #pragma clang diagnostic pop
+
+    char hgslPath[96];
+    std::snprintf(hgslPath, sizeof(hgslPath), "/sys/class/hgsl/hgsl/clients/%lld/mem_alloc", static_cast<long long>(pid));
+    int64_t kernelBytes = -1;
+    if (tryReadInt64File(hgslPath, kernelBytes) && kernelBytes >= 0) {
+        snap.hasHgslKernel = true;
+        snap.hgslKernelBytes = static_cast<uint64_t>(kernelBytes);
+    }
+
+    if (FILE *fp = std::fopen("/proc/self/maps", "rb")) {
+        std::unordered_map<uint64_t, uint64_t> grallocByInode;
+        char line[512];
+        while (std::fgets(line, sizeof(line), fp) != nullptr) {
+            if (std::strstr(line, "/dmabuf") == nullptr) {
+                continue;
+            }
+            unsigned long long start = 0;
+            unsigned long long end = 0;
+            unsigned long long offset = 0;
+            unsigned long long inode = 0;
+            char perms[16] = {0};
+            char dev[16] = {0};
+            char pathBuf[256] = {0};
+            const int matched = std::sscanf(line, "%llx-%llx %15s %llx %15s %llu %255s",
+                                            &start, &end, perms, &offset, dev, &inode, pathBuf);
+            if (matched >= 7 && end > start && inode > 0) {
+                const uint64_t vmaBytes = static_cast<uint64_t>(end - start);
+                if (std::strcmp(pathBuf, "/dmabuf:") == 0) {
+                    auto &slot = snap.hgslDmabufByInode[inode];
+                    if (vmaBytes > slot) {
+                        slot = vmaBytes;
+                    }
+                } else if (std::strcmp(pathBuf, "/dmabuf:qcom,system") == 0) {
+                    auto &slot = grallocByInode[inode];
+                    if (vmaBytes > slot) {
+                        slot = vmaBytes;
+                    }
+                }
+            }
+        }
+        snap.hasMaps = std::feof(fp) != 0 && std::ferror(fp) == 0;
+        std::fclose(fp);
+        for (const auto &kv : snap.hgslDmabufByInode) {
+            snap.hgslMappedBytes += kv.second;
+        }
+        for (const auto &kv : grallocByInode) {
+            snap.grallocMappedBytes += kv.second;
+        }
+    }
+    #endif
+    snap.durationNs = nowMonotonicNs() - started;
+    return snap;
+}
+
+struct FrameResourceChange {
+    ccstd::string action;
+    ccstd::string objType;
+    ccstd::string displayName;
+    ccstd::string uuid;
+    ccstd::string glRef;
+    ccstd::string specSummary;
+    int64_t deltaLogicalBytes{0};
+};
 
 constexpr uint64_t objectKey(ObjectType type, uint32_t typedID) noexcept {
     return (static_cast<uint64_t>(type) << 32U) | typedID;
@@ -566,6 +715,7 @@ struct GLES3GPUMemoryTracker::Impl {
     uint32_t shareGroupID{0};
     uint32_t glMinorVersion{0};
     ccstd::string stage{"init"};
+    ccstd::string lastPropStage;
 
     bool objectLabelAvailable{false};
     bool objectLabelUsesKHR{false};
@@ -576,6 +726,7 @@ struct GLES3GPUMemoryTracker::Impl {
     ccstd::string logFilePath;
     uint64_t eventSequence{0};
     uint64_t droppedEvents{0};
+    uint64_t droppedResourceDetails{0};
     bool sessionClosed{false};
     bool fileOpenAttempted{false};
 
@@ -594,6 +745,22 @@ struct GLES3GPUMemoryTracker::Impl {
     std::unordered_map<uint64_t, uint32_t> glNameGenCounters;
     std::unordered_map<const void *, ActiveStorageRecord> activeStorages;
     std::unordered_map<uint32_t, ActiveSurfaceRecord> activeSurfaces;
+
+    bool baselineCaptured{false};
+    ProcMemorySnapshot prevProcSnap;
+    int64_t lastCpuDumpLiveBytes{0};
+    std::optional<uint64_t> lastCpuDumpRssAnonKb;
+    uint64_t nextProcSampleNs{0};
+    std::optional<uint64_t> previousSampleLogicalBytes;
+    std::vector<FrameResourceChange> pendingFrameChanges;
+
+    void queueResourceChangeLocked(FrameResourceChange &&change) {
+        if (pendingFrameChanges.size() < kMaxResourceDetails) {
+            pendingFrameChanges.push_back(std::move(change));
+        } else {
+            ++droppedResourceDetails;
+        }
+    }
 
     ccstd::string resolveReadableNameLocked(const ObjectMetadata *meta) {
         if (meta == nullptr) {
@@ -759,6 +926,19 @@ struct GLES3GPUMemoryTracker::Impl {
         atrace.pushCounter("CC_GPU_Live_Buffers", static_cast<int64_t>(liveBuffers));
         atrace.pushCounter("CC_GPU_Frame_Index", static_cast<int64_t>(frameIndex));
         atrace.pushCounter("CC_GPU_Dropped_Events", static_cast<int64_t>(droppedEvents));
+        if (prevProcSnap.hasMaps) {
+            atrace.pushCounter("CC_GPU_HGSL_Mapped_B", static_cast<int64_t>(prevProcSnap.hgslMappedBytes));
+        }
+        if (prevProcSnap.hasHgslKernel) {
+            atrace.pushCounter("CC_GPU_HGSL_Kernel_B", static_cast<int64_t>(prevProcSnap.hgslKernelBytes));
+        }
+        if (prevProcSnap.vmRssKb) {
+            atrace.pushCounter("CC_CPU_VmRSS_KB", static_cast<int64_t>(*prevProcSnap.vmRssKb));
+        }
+        if (prevProcSnap.rssAnonKb) {
+            atrace.pushCounter("CC_CPU_RssAnon_KB", static_cast<int64_t>(*prevProcSnap.rssAnonKb));
+        }
+        atrace.pushCounter("CC_CPU_NativeHookedLive_B", CPUMemDiag::getHookedLiveBytes());
     }
 
     struct EventFields {
@@ -849,6 +1029,93 @@ struct GLES3GPUMemoryTracker::Impl {
                 ++droppedEvents;
             }
         }
+    }
+
+    void writeProcSampleLocked(const ProcMemorySnapshot &cur, const char *reason) {
+        const auto mapped = cur.hasMaps ? std::optional<uint64_t>{cur.hgslMappedBytes} : std::nullopt;
+        const auto previousMapped = prevProcSnap.hasMaps ? std::optional<uint64_t>{prevProcSnap.hgslMappedBytes} : std::nullopt;
+        const auto gralloc = cur.hasMaps ? std::optional<uint64_t>{cur.grallocMappedBytes} : std::nullopt;
+        const auto kernel = cur.hasHgslKernel ? std::optional<uint64_t>{cur.hgslKernelBytes} : std::nullopt;
+        const auto previousKernel = prevProcSnap.hasHgslKernel ? std::optional<uint64_t>{prevProcSnap.hgslKernelBytes} : std::nullopt;
+        const auto mappedDelta = sampleDelta(mapped, previousMapped);
+        const auto kernelDelta = sampleDelta(kernel, previousKernel);
+        bool addedBlock = false;
+        std::ostringstream addedDmabufs;
+        if (cur.hasMaps && prevProcSnap.hasMaps) {
+            addedDmabufs << "[";
+            for (const auto &[inode, bytes] : cur.hgslDmabufByInode) {
+                if (prevProcSnap.hgslDmabufByInode.find(inode) == prevProcSnap.hgslDmabufByInode.end()) {
+                    addedDmabufs << (addedBlock ? "," : "") << "{\"ino\":" << inode << ",\"bytes\":" << bytes << "}";
+                    addedBlock = true;
+                }
+            }
+            addedDmabufs << "]";
+        } else {
+            addedDmabufs << "null";
+        }
+        const char *expanded = "null";
+        if (kernelDelta) {
+            expanded = *kernelDelta > 0 ? "true" : "false";
+        } else if (mappedDelta) {
+            expanded = *mappedDelta > 0 || addedBlock ? "true" : "false";
+        }
+        const uint64_t logical = textureLogicalBytes + renderbufferLogicalBytes + bufferLogicalBytes;
+        const auto logicalDelta = sampleDelta(logical, previousSampleLogicalBytes);
+        const auto rssDelta = sampleDelta(cur.vmRssKb, prevProcSnap.vmRssKb);
+        const auto rssAnonDelta = sampleDelta(cur.rssAnonKb, prevProcSnap.rssAnonKb);
+        const auto logFrame = static_cast<unsigned long long>(frameIndex);
+
+        CC_LOG_INFO("[GPUMemDiag][GPU] frame=%llu stage=\"%s\" reason=%s | GLES storage estimate=%s (change=%s) | textures=%s renderbuffers=%s buffers=%s | unknown storages=%llu",
+                    logFrame, stage.c_str(), reason, formatSize(logical).c_str(), formatSize(logicalDelta, true).c_str(),
+                    formatSize(textureLogicalBytes).c_str(), formatSize(renderbufferLogicalBytes).c_str(),
+                    formatSize(bufferLogicalBytes).c_str(), static_cast<unsigned long long>(unknownStorages));
+#if CC_PLATFORM == CC_PLATFORM_ANDROID
+        CC_LOG_INFO("[GPUMemDiag][PROCESS] frame=%llu stage=\"%s\" | RSS=%s (change=%s) anonymous RSS=%s (change=%s) | HGSL mapped=%s kernel allocation=%s | gralloc mapped=%s",
+                    logFrame, stage.c_str(), formatKiB(cur.vmRssKb).c_str(), formatKiB(rssDelta, true).c_str(),
+                    formatKiB(cur.rssAnonKb).c_str(), formatKiB(rssAnonDelta, true).c_str(),
+                    formatSize(mapped).c_str(), formatSize(kernel).c_str(), formatSize(gralloc).c_str());
+#endif
+
+        std::ostringstream extra;
+        extra << "\"sample_duration_ns\":" << cur.durationNs
+              << ",\"logical_delta_b\":" << jsonSample(logicalDelta)
+              << ",\"hgsl_mapped_prev_b\":" << jsonSample(previousMapped)
+              << ",\"hgsl_mapped_b\":" << jsonSample(mapped)
+              << ",\"hgsl_mapped_delta_b\":" << jsonSample(mappedDelta)
+              << ",\"hgsl_kernel_b\":" << jsonSample(kernel)
+              << ",\"hgsl_kernel_delta_b\":" << jsonSample(kernelDelta)
+              << ",\"hgsl_expanded\":" << expanded
+              << ",\"gralloc_mapped_b\":" << jsonSample(gralloc)
+              << ",\"added_dmabufs\":" << addedDmabufs.str();
+        extra << ",\"vm_size_kb\":" << jsonSample(cur.vmSizeKb)
+              << ",\"vm_rss_kb\":" << jsonSample(cur.vmRssKb)
+              << ",\"vm_rss_delta_kb\":" << jsonSample(rssDelta)
+              << ",\"rss_anon_kb\":" << jsonSample(cur.rssAnonKb)
+              << ",\"rss_anon_delta_kb\":" << jsonSample(rssAnonDelta)
+              << ",\"rss_file_kb\":" << jsonSample(cur.rssFileKb)
+              << ",\"rss_shmem_kb\":" << jsonSample(cur.rssShmemKb)
+              << ",\"native_heap_b\":" << jsonSample(cur.nativeHeapAllocBytes)
+              << ",\"cpu_hook_enabled\":" << (CPUMemDiag::isHookEnabled() ? "true" : "false")
+              << ",\"cpu_hook_dropped\":" << CPUMemDiag::getDroppedAllocations()
+              << ",\"hooked_live_b\":" << CPUMemDiag::getHookedLiveBytes()
+              << ",\"resource_details_dropped\":" << droppedResourceDetails;
+        const ccstd::string fields = extra.str();
+        EventFields event;
+        event.event = "FRAME_MEM_REPORT";
+        event.logicalBytes = logical;
+        previousSampleLogicalBytes = logical;
+        event.extraJsonFields = &fields;
+        writeEventLocked(event, true);
+    }
+
+    void dumpCpuLocked(const char *reason, const ProcMemorySnapshot &sample, bool forceFull) {
+        CPUMemDiag::dumpDeltaAndSnapshot(reason, sampleDelta(sample.rssAnonKb, lastCpuDumpRssAnonKb),
+                                         sample.rssAnonKb, sample.nativeHeapAllocBytes,
+                                         logFile, runID.c_str(), static_cast<int32_t>(pid),
+                                         nowMonotonicNs(), frameIndex, stage.c_str(), forceFull,
+                                         eventSequence, droppedEvents);
+        lastCpuDumpLiveBytes = CPUMemDiag::getHookedLiveBytes();
+        lastCpuDumpRssAnonKb = sample.rssAnonKb;
     }
 
     void subtractStorageFromTotalsLocked(const ActiveStorageRecord &rec) noexcept {
@@ -1155,22 +1422,234 @@ void GLES3GPUMemoryTracker::onDeviceDestroy() noexcept {
     st.sessionClosed = true;
     st.fileOpenAttempted = false;
     st.runID.clear();
-    st.eventSequence = st.droppedEvents = 0;
-    st.frameIndex = 0;
+    st.eventSequence = st.droppedEvents = st.droppedResourceDetails = 0;
+    st.frameIndex = st.nextProcSampleNs = 0;
     st.stage = "init";
+    st.lastPropStage.clear();
     st.objectsByKey.clear();
     st.glNameGenCounters.clear();
     st.activeStorages.clear();
     st.activeSurfaces.clear();
+    st.pendingFrameChanges.clear();
     st.textureLogicalBytes = st.renderbufferLogicalBytes = st.bufferLogicalBytes = 0;
     st.cpuTransferBytes = st.swapchainEstSurfaceBytes = 0;
     st.liveTextures = st.liveRenderbuffers = st.liveBuffers = st.unknownStorages = 0;
+    st.baselineCaptured = false;
+    st.prevProcSnap = {};
+    st.lastCpuDumpLiveBytes = 0;
+    st.lastCpuDumpRssAnonKb.reset();
+    st.previousSampleLogicalBytes.reset();
 }
 
 void GLES3GPUMemoryTracker::onFrameAcquire() noexcept {
     auto &st = trackerImpl();
     std::lock_guard<std::mutex> lock(st.mutex);
     ++st.frameIndex;
+    st.pushATraceCountersLocked();
+}
+
+void GLES3GPUMemoryTracker::onFramePresent() noexcept {
+    auto &st = trackerImpl();
+
+    #if CC_PLATFORM == CC_PLATFORM_ANDROID
+    char propBuf[PROP_VALUE_MAX] = {0};
+    const int propLen = __system_property_get("debug.cocos.gpumem.stage", propBuf);
+    ccstd::string cmd = propLen > 0 ? ccstd::string(propBuf, static_cast<size_t>(propLen)) : ccstd::string();
+    bool cmdChanged = false;
+    {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (cmd != st.lastPropStage) {
+            st.lastPropStage = cmd;
+            cmdChanged = !cmd.empty();
+        }
+    }
+
+    if (cmdChanged) {
+        if (cmd.rfind("fence:", 0) == 0) {
+            const ccstd::string stageName = cmd.substr(6);
+            const uint64_t submitNs = nowMonotonicNs();
+            GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            glFlush();
+            GLenum waitStatus = GL_WAIT_FAILED;
+            if (fence != nullptr) {
+                waitStatus = glClientWaitSync(fence, 0, 2000000000ULL);
+                glDeleteSync(fence);
+            }
+            const uint64_t completeNs = nowMonotonicNs();
+            const bool timedOut = (waitStatus == GL_TIMEOUT_EXPIRED || waitStatus == GL_WAIT_FAILED || fence == nullptr);
+
+            auto curSnap = sampleProcMemory(currentPid());
+
+            std::lock_guard<std::mutex> lock(st.mutex);
+            st.stage = stageName;
+            if (st.atrace.canTrace()) {
+                st.atrace.beginSection(sanitizeATraceText("CC_GPU_FENCE|" + stageName).c_str());
+                st.atrace.endSection();
+            }
+            std::ostringstream extra;
+            extra << "\"fence_submit_ns\":" << submitNs
+                  << ",\"fence_complete_ns\":" << completeNs
+                  << ",\"fence_wait_status\":\"0x" << std::hex << waitStatus << std::dec << "\""
+                  << ",\"round_invalid\":" << (timedOut ? "true" : "false")
+                  << ",\"hgsl_mem_alloc_bytes\":" << (curSnap.hasHgslKernel ? std::to_string(curSnap.hgslKernelBytes) : "null");
+            const ccstd::string extraStr = extra.str();
+            Impl::EventFields f;
+            f.event = "FENCE_CHECKPOINT";
+            f.extraJsonFields = &extraStr;
+            st.writeEventLocked(f, true);
+            const char *fenceStatus = "complete";
+            if (fence == nullptr) {
+                fenceStatus = "creation failed";
+            } else if (waitStatus == GL_WAIT_FAILED) {
+                fenceStatus = "wait failed";
+            } else if (waitStatus == GL_TIMEOUT_EXPIRED) {
+                fenceStatus = "timed out";
+            }
+            CC_LOG_INFO("[GPUMemDiag][FENCE] frame=%llu stage=\"%s\" | status=%s elapsed=%.2f ms | CPU checkpoint=%s",
+                        static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(), fenceStatus,
+                        static_cast<double>(completeNs - submitNs) / 1000000.0, timedOut ? "skipped" : "recorded");
+            st.writeProcSampleLocked(curSnap, "fence");
+            if (!timedOut) {
+                st.dumpCpuLocked("FENCE", curSnap, false);
+            }
+            st.prevProcSnap = std::move(curSnap);
+            st.pushATraceCountersLocked();
+            return;
+        }
+
+        if (cmd.rfind("snapshot:", 0) == 0 || cmd.rfind("cpu_snapshot:", 0) == 0) {
+            const bool isCpuOnly = cmd.rfind("cpu_snapshot:", 0) == 0;
+            const ccstd::string stageName = cmd.substr(isCpuOnly ? 13 : 9);
+            auto curSnap = sampleProcMemory(currentPid());
+            std::lock_guard<std::mutex> lock(st.mutex);
+            st.stage = stageName;
+            if (!isCpuOnly) {
+                if (st.atrace.canTrace()) {
+                    st.atrace.beginSection(sanitizeATraceText("CC_GPU_SNAPSHOT|" + stageName).c_str());
+                    st.atrace.endSection();
+                }
+                std::vector<const ActiveStorageRecord *> untagged;
+                for (const auto &kv : st.activeStorages) {
+                    const ActiveStorageRecord &rec = kv.second;
+                    Impl::EventFields ef;
+                    ef.event = "LIVE_SNAPSHOT_ITEM";
+                    ef.objType = rec.glNamespace == GLNamespace::BUFFER ? ObjectType::BUFFER : ObjectType::TEXTURE;
+                    ef.typedID = rec.typedID;
+                    ef.glType = rec.isCpuTransfer ? "CPU_MALLOC" : glNamespaceToStr(rec.glNamespace);
+                    ef.glName = rec.glName;
+                    ef.objGen = rec.objGen;
+                    ef.storageGen = rec.storageGen;
+                    ef.logicalBytes = rec.allocatedLogicalBytes;
+                    ef.specJson = &rec.specJson;
+                    st.writeEventLocked(ef, false);
+                    const auto *meta = st.findMetaLocked(ef.objType, rec.typedID);
+                    if (!rec.isCpuTransfer && rec.allocatedLogicalBytes > 0 && (!meta || (meta->category == "untagged" && !meta->storageUnknown))) {
+                        untagged.push_back(&rec);
+                    }
+                }
+                const size_t topCount = std::min<size_t>(10, untagged.size());
+                std::partial_sort(untagged.begin(), untagged.begin() + topCount, untagged.end(),
+                                  [](const auto *a, const auto *b) {
+                                      return a->allocatedLogicalBytes > b->allocatedLogicalBytes;
+                                  });
+                std::ostringstream top;
+                top << "\"untagged_count\":" << untagged.size() << ",\"untagged_top\":[";
+                for (size_t i = 0; i < topCount; ++i) {
+                    const auto &rec = *untagged[i];
+                    top << (i == 0 ? "" : ",") << "{\"obj_type\":\""
+                        << (rec.glNamespace == GLNamespace::BUFFER ? "BUFFER" : "TEXTURE")
+                        << "\",\"typed_id\":" << rec.typedID
+                        << ",\"bytes\":" << rec.allocatedLogicalBytes << "}";
+                }
+                top << "]";
+                const ccstd::string topFields = top.str();
+                Impl::EventFields sum;
+                sum.event = "LIVE_SNAPSHOT_SUMMARY";
+                sum.extraJsonFields = &topFields;
+                st.writeEventLocked(sum, true);
+                CC_LOG_INFO("[GPUMemDiag][SNAPSHOT] frame=%llu stage=\"%s\" | storage records=%zu untagged GPU storages=%zu | resource JSONL=%s",
+                            static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(),
+                            st.activeStorages.size(), untagged.size(), st.logFile ? "enabled" : "unavailable");
+            }
+            st.writeProcSampleLocked(curSnap, isCpuOnly ? "CPU snapshot" : "GPU + CPU snapshot");
+            st.dumpCpuLocked(isCpuOnly ? "CPU_SNAPSHOT" : "GPU_CPU_SNAPSHOT", curSnap, true);
+            st.prevProcSnap = std::move(curSnap);
+            st.pushATraceCountersLocked();
+            return;
+        }
+
+        if (cmd.rfind("cpu_baseline:", 0) == 0) {
+            auto curSnap = sampleProcMemory(currentPid());
+            std::lock_guard<std::mutex> lock(st.mutex);
+            st.stage = cmd.substr(13);
+            CPUMemDiag::resetBaseline();
+            st.lastCpuDumpLiveBytes = CPUMemDiag::getHookedLiveBytes();
+            st.lastCpuDumpRssAnonKb = curSnap.rssAnonKb;
+            CC_LOG_INFO("[GPUMemDiag][CPU_BASELINE] frame=%llu stage=\"%s\" | reset comparison baseline | anonymous RSS=%s tracked live=%s",
+                        static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(),
+                        formatKiB(curSnap.rssAnonKb).c_str(), formatSize(st.lastCpuDumpLiveBytes).c_str());
+            st.pushATraceCountersLocked();
+            return;
+        }
+
+        int64_t hgslBytes = -1;
+        char hgslPath[96];
+        std::snprintf(hgslPath, sizeof(hgslPath), "/sys/class/hgsl/hgsl/clients/%lld/mem_alloc",
+                      static_cast<long long>(currentPid()));
+        const bool hasHgsl = tryReadInt64File(hgslPath, hgslBytes);
+
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.stage = cmd;
+        if (st.atrace.canTrace()) {
+            st.atrace.beginSection(sanitizeATraceText("CC_GPU_STAGE|" + cmd).c_str());
+            st.atrace.endSection();
+        }
+        std::ostringstream extra;
+        extra << "\"hgsl_mem_alloc_bytes\":" << (hasHgsl ? std::to_string(hgslBytes) : "null");
+        const ccstd::string extraStr = extra.str();
+        Impl::EventFields f;
+        f.event = "STAGE_CHANGE";
+        f.extraJsonFields = &extraStr;
+        st.writeEventLocked(f, true);
+        CC_LOG_INFO("[GPUMemDiag][STAGE] frame=%llu stage=\"%s\"",
+                    static_cast<unsigned long long>(st.frameIndex), st.stage.c_str());
+    }
+    #endif
+
+    const uint64_t now = nowMonotonicNs();
+    {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (now < st.nextProcSampleNs) {
+            return;
+        }
+        st.nextProcSampleNs = now + kProcSampleIntervalNs;
+    }
+
+    auto sample = sampleProcMemory(currentPid());
+    std::lock_guard<std::mutex> lock(st.mutex);
+    st.writeProcSampleLocked(sample, "periodic");
+
+    for (const auto &change : st.pendingFrameChanges) {
+        CC_LOG_INFO("[GPUMemDiag][RESOURCE] sample_frame=%llu stage=\"%s\" | %s %s name=\"%s\" | storage change=%s | gl=%s uuid=%s spec=\"%s\"",
+                    static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(), change.action.c_str(),
+                    change.objType.c_str(), change.displayName.c_str(), formatSize(change.deltaLogicalBytes, true).c_str(),
+                    change.glRef.c_str(), change.uuid.c_str(), change.specSummary.c_str());
+    }
+    st.pendingFrameChanges.clear();
+
+    if (!st.baselineCaptured) {
+        st.baselineCaptured = true;
+        CPUMemDiag::resetBaseline();
+        st.lastCpuDumpRssAnonKb = sample.rssAnonKb;
+        st.dumpCpuLocked("INIT_BASELINE", sample, true);
+    } else if (CPUMemDiag::isHookEnabled()) {
+        const auto rssDelta = sampleDelta(sample.rssAnonKb, st.lastCpuDumpRssAnonKb).value_or(0);
+        const int64_t hookedDelta = CPUMemDiag::getHookedLiveBytes() - st.lastCpuDumpLiveBytes;
+        if (rssDelta >= 256 || rssDelta <= -256 || hookedDelta >= 512 * 1024 || hookedDelta <= -512 * 1024) {
+            st.dumpCpuLocked("CPU_MEM_CHANGE", sample, rssDelta >= 1024 || rssDelta <= -1024);
+        }
+    }
+    st.prevProcSnap = std::move(sample);
     st.pushATraceCountersLocked();
 }
 
@@ -1461,6 +1940,18 @@ void GLES3GPUMemoryTracker::onTextureStorageAlloc(GLES3GPUTexture *gpuTexture, c
     f.prevLogicalBytes = prevBytes;
     f.specJson = &rec.specJson;
     st.writeEventLocked(f, false);
+    if (!isExternal) {
+        const ObjectMetadata *metaPtr = st.findMetaLocked(f.objType, rec.typedID);
+        FrameResourceChange frc;
+        frc.action = isRealloc ? "REALLOC" : "ALLOC";
+        frc.objType = "TEXTURE";
+        frc.displayName = st.resolveReadableNameLocked(metaPtr);
+        frc.uuid = metaPtr ? metaPtr->uuid : "";
+        frc.glRef = ccstd::string("GL_TEXTURE:") + std::to_string(rec.glName);
+        frc.specSummary = rec.specSummary;
+        frc.deltaLogicalBytes = static_cast<int64_t>(rec.allocatedLogicalBytes) - static_cast<int64_t>(prevBytes);
+        st.queueResourceChangeLocked(std::move(frc));
+    }
     st.pushATraceCountersLocked();
 
     if (st.atrace.canTrace()) {
@@ -1543,6 +2034,18 @@ void GLES3GPUMemoryTracker::onRenderbufferStorageAlloc(GLES3GPUTexture *gpuTextu
     f.prevLogicalBytes = prevBytes;
     f.specJson = &rec.specJson;
     st.writeEventLocked(f, false);
+    {
+        const ObjectMetadata *metaPtr = st.findMetaLocked(f.objType, rec.typedID);
+        FrameResourceChange frc;
+        frc.action = isRealloc ? "REALLOC" : "ALLOC";
+        frc.objType = "RENDERBUFFER";
+        frc.displayName = st.resolveReadableNameLocked(metaPtr);
+        frc.uuid = metaPtr ? metaPtr->uuid : "";
+        frc.glRef = ccstd::string("GL_RENDERBUFFER:") + std::to_string(rec.glName);
+        frc.specSummary = rec.specSummary;
+        frc.deltaLogicalBytes = static_cast<int64_t>(newBytes) - static_cast<int64_t>(prevBytes);
+        st.queueResourceChangeLocked(std::move(frc));
+    }
     st.pushATraceCountersLocked();
 
     if (st.atrace.canTrace()) {
@@ -1578,6 +2081,19 @@ void GLES3GPUMemoryTracker::onTextureDestroyGL(GLES3GPUTexture *gpuTexture) noex
         f.prevLogicalBytes = rec.allocatedLogicalBytes;
         f.specJson = &rec.specJson;
         st.writeEventLocked(f, false);
+
+        if (!isExternal) {
+            const ObjectMetadata *metaPtr = st.findMetaLocked(f.objType, rec.typedID);
+            FrameResourceChange frc;
+            frc.action = "DELETE";
+            frc.objType = rec.glNamespace == GLNamespace::RENDERBUFFER ? "RENDERBUFFER" : "TEXTURE";
+            frc.displayName = st.resolveReadableNameLocked(metaPtr);
+            frc.uuid = metaPtr ? metaPtr->uuid : "";
+            frc.glRef = ccstd::string(glNamespaceToStr(rec.glNamespace)) + ":" + std::to_string(rec.glName);
+            frc.specSummary = rec.specSummary;
+            frc.deltaLogicalBytes = -static_cast<int64_t>(rec.allocatedLogicalBytes);
+            st.queueResourceChangeLocked(std::move(frc));
+        }
 
         st.activeStorages.erase(it);
         st.confirmStorageLocked(ObjectType::TEXTURE, gpuTexture->diagTypedID);
@@ -1759,6 +2275,18 @@ void GLES3GPUMemoryTracker::onBufferStorageAlloc(GLES3GPUBuffer *gpuBuffer, bool
     f.prevLogicalBytes = prevBytes;
     f.specJson = &rec.specJson;
     st.writeEventLocked(f, false);
+    {
+        const ObjectMetadata *metaPtr = st.findMetaLocked(f.objType, rec.typedID);
+        FrameResourceChange frc;
+        frc.action = (isResize || isRealloc) ? "REALLOC" : "ALLOC";
+        frc.objType = isCpuOnly ? "CPU_BUFFER" : "BUFFER";
+        frc.displayName = st.resolveReadableNameLocked(metaPtr);
+        frc.uuid = metaPtr ? metaPtr->uuid : "";
+        frc.glRef = ccstd::string(isCpuOnly ? "CPU_MALLOC:" : "GL_BUFFER:") + std::to_string(rec.glName);
+        frc.specSummary = rec.specSummary;
+        frc.deltaLogicalBytes = static_cast<int64_t>(newBytes) - static_cast<int64_t>(prevBytes);
+        st.queueResourceChangeLocked(std::move(frc));
+    }
     st.pushATraceCountersLocked();
 
     if (!isCpuOnly && st.atrace.canTrace()) {
@@ -1791,6 +2319,19 @@ void GLES3GPUMemoryTracker::onBufferDestroyGL(GLES3GPUBuffer *gpuBuffer) noexcep
         f.prevLogicalBytes = rec.allocatedLogicalBytes;
         f.specJson = &rec.specJson;
         st.writeEventLocked(f, false);
+
+        {
+            const ObjectMetadata *metaPtr = st.findMetaLocked(f.objType, rec.typedID);
+            FrameResourceChange frc;
+            frc.action = "DELETE";
+            frc.objType = rec.isCpuTransfer ? "CPU_BUFFER" : "BUFFER";
+            frc.displayName = st.resolveReadableNameLocked(metaPtr);
+            frc.uuid = metaPtr ? metaPtr->uuid : "";
+            frc.glRef = ccstd::string(rec.isCpuTransfer ? "CPU_MALLOC:" : "GL_BUFFER:") + std::to_string(rec.glName);
+            frc.specSummary = rec.specSummary;
+            frc.deltaLogicalBytes = -static_cast<int64_t>(rec.allocatedLogicalBytes);
+            st.queueResourceChangeLocked(std::move(frc));
+        }
 
         st.activeStorages.erase(it);
         st.confirmStorageLocked(ObjectType::BUFFER, gpuBuffer->diagTypedID);

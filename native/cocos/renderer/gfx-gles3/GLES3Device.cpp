@@ -326,6 +326,8 @@ void GLES3Device::present() {
     queue->_numDrawCalls = 0;
     queue->_numInstances = 0;
     queue->_numTriangles = 0;
+
+    CC_GLES3_MEM_TRACK(onFramePresent());
 }
 
 void GLES3Device::bindContext(bool bound) {

@@ -76,8 +76,9 @@ public:
                       const ccstd::vector<ccstd::string> &extensions) noexcept;
     void onDeviceDestroy() noexcept;
 
-    // Frame lifecycle
+    // Frame & ADB stage / glFenceSync checkpoint
     void onFrameAcquire() noexcept;
+    void onFramePresent() noexcept;
 
     // Business construction / destruction hooks
     void onObjectConstruct(ObjectType type, uint32_t typedID) noexcept;
