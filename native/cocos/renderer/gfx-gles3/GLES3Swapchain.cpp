@@ -26,6 +26,7 @@
 #include "platform/interfaces/modules/IXRInterface.h"
 
 #include "GLES3Device.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3GPUObjects.h"
 #include "GLES3Swapchain.h"
 #include "GLES3Texture.h"
@@ -47,6 +48,7 @@ namespace gfx {
 
 GLES3Swapchain::GLES3Swapchain() {
     _typedID = generateObjectID<decltype(this)>();
+    CC_GLES3_MEM_TRACK(onObjectConstruct(ObjectType::SWAPCHAIN, _typedID));
 }
 
 GLES3Swapchain::~GLES3Swapchain() {
@@ -150,10 +152,14 @@ void GLES3Swapchain::doInit(const SwapchainInfo &info) {
     initTexture(textureInfo, _depthStencilTexture);
 
     _gpuSwapchain->gpuColorTexture = static_cast<GLES3Texture *>(_colorTexture.get())->gpuTexture();
+    CC_GLES3_MEM_TRACK(onSwapchainSurfaceChange(_typedID, "SWAPCHAIN_SURFACE_CREATE",
+                                                static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                                _gpuSwapchain->eglSurface));
 }
 
 void GLES3Swapchain::doDestroy() {
     if (!_gpuSwapchain) return;
+    CC_GLES3_MEM_TRACK(onGfxDestroyRequest(ObjectType::SWAPCHAIN, _typedID));
 
 #if CC_SWAPPY_ENABLED
     if (_gpuSwapchain->swappyEnabled) {
@@ -165,6 +171,7 @@ void GLES3Swapchain::doDestroy() {
     CC_SAFE_DESTROY(_colorTexture)
     doDestroySurface();
     CC_SAFE_DELETE(_gpuSwapchain);
+    CC_GLES3_MEM_TRACK(onObjectDestroyed(ObjectType::SWAPCHAIN, _typedID));
 }
 
 void GLES3Swapchain::doResize(uint32_t width, uint32_t height, SurfaceTransform /*transform*/) {
@@ -181,6 +188,7 @@ void GLES3Swapchain::doDestroySurface() {
         auto *context = GLES3Device::getInstance()->context();
         eglDestroySurface(context->eglDisplay, _gpuSwapchain->eglSurface);
         _gpuSwapchain->eglSurface = EGL_NO_SURFACE;
+        CC_GLES3_MEM_TRACK(onSwapchainSurfaceChange(_typedID, "SWAPCHAIN_SURFACE_DESTROY", 0U, 0U, nullptr));
         context->bindContext(true);
     }
 }
@@ -237,6 +245,9 @@ void GLES3Swapchain::doCreateSurface(void *windowHandle) {
     }
 
     context->makeCurrent(_gpuSwapchain, _gpuSwapchain);
+    CC_GLES3_MEM_TRACK(onSwapchainSurfaceChange(_typedID, "SWAPCHAIN_SURFACE_RECREATE",
+                                                static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+                                                _gpuSwapchain->eglSurface));
 }
 
 } // namespace gfx

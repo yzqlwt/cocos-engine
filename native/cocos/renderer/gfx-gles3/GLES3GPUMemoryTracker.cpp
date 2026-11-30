@@ -57,9 +57,49 @@
     #ifndef GL_MAX_LABEL_LENGTH
         #define GL_MAX_LABEL_LENGTH 0x82E8
     #endif
+    #ifndef GL_TEXTURE
+        #define GL_TEXTURE 0x1702
+    #endif
+    #ifndef GL_RENDERBUFFER
+        #define GL_RENDERBUFFER 0x8D41
+    #endif
     #ifndef GL_BUFFER
         #define GL_BUFFER 0x82E0
     #endif
+    #ifndef GL_FRAMEBUFFER
+        #define GL_FRAMEBUFFER 0x8D40
+    #endif
+    #ifndef GL_COMPRESSED_RGBA_ASTC_4x4_KHR
+        #define GL_COMPRESSED_RGBA_ASTC_4x4_KHR           0x93B0
+        #define GL_COMPRESSED_RGBA_ASTC_5x4_KHR           0x93B1
+        #define GL_COMPRESSED_RGBA_ASTC_5x5_KHR           0x93B2
+        #define GL_COMPRESSED_RGBA_ASTC_6x5_KHR           0x93B3
+        #define GL_COMPRESSED_RGBA_ASTC_6x6_KHR           0x93B4
+        #define GL_COMPRESSED_RGBA_ASTC_8x5_KHR           0x93B5
+        #define GL_COMPRESSED_RGBA_ASTC_8x6_KHR           0x93B6
+        #define GL_COMPRESSED_RGBA_ASTC_8x8_KHR           0x93B7
+        #define GL_COMPRESSED_RGBA_ASTC_10x5_KHR          0x93B8
+        #define GL_COMPRESSED_RGBA_ASTC_10x6_KHR          0x93B9
+        #define GL_COMPRESSED_RGBA_ASTC_10x8_KHR          0x93BA
+        #define GL_COMPRESSED_RGBA_ASTC_10x10_KHR         0x93BB
+        #define GL_COMPRESSED_RGBA_ASTC_12x10_KHR         0x93BC
+        #define GL_COMPRESSED_RGBA_ASTC_12x12_KHR         0x93BD
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR   0x93D0
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR   0x93D1
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR   0x93D2
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x5_KHR   0x93D3
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR   0x93D4
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x5_KHR   0x93D5
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR   0x93D6
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR   0x93D7
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x5_KHR  0x93D8
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x6_KHR  0x93D9
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x8_KHR  0x93DA
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x10_KHR 0x93DB
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR 0x93DC
+        #define GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR 0x93DD
+    #endif
+
 namespace cc {
 namespace gfx {
 
@@ -162,6 +202,18 @@ const char *glNamespaceToStr(GLNamespace ns) noexcept {
     return "UNKNOWN";
 }
 
+const char *textureTypeToStr(TextureType type) noexcept {
+    switch (type) {
+        case TextureType::TEX1D: return "TEX1D";
+        case TextureType::TEX2D: return "TEX2D";
+        case TextureType::TEX3D: return "TEX3D";
+        case TextureType::CUBE: return "CUBE";
+        case TextureType::TEX1D_ARRAY: return "TEX1D_ARRAY";
+        case TextureType::TEX2D_ARRAY: return "TEX2D_ARRAY";
+    }
+    return "UNKNOWN";
+}
+
 ccstd::string formatUsageFlags(BufferUsage usage) {
     ccstd::string s;
     auto append = [&s](const char *flag) {
@@ -175,6 +227,22 @@ ccstd::string formatUsageFlags(BufferUsage usage) {
     if (hasFlag(usage, BufferUsageBit::UNIFORM)) append("UNIFORM");
     if (hasFlag(usage, BufferUsageBit::STORAGE)) append("STORAGE");
     if (hasFlag(usage, BufferUsageBit::INDIRECT)) append("INDIRECT");
+    return s.empty() ? "NONE" : s;
+}
+
+ccstd::string formatTextureUsageFlags(TextureUsage usage) {
+    ccstd::string s;
+    auto append = [&s](const char *flag) {
+        if (!s.empty()) s.push_back('|');
+        s += flag;
+    };
+    if (hasFlag(usage, TextureUsageBit::TRANSFER_SRC)) append("TRANSFER_SRC");
+    if (hasFlag(usage, TextureUsageBit::TRANSFER_DST)) append("TRANSFER_DST");
+    if (hasFlag(usage, TextureUsageBit::SAMPLED)) append("SAMPLED");
+    if (hasFlag(usage, TextureUsageBit::STORAGE)) append("STORAGE");
+    if (hasFlag(usage, TextureUsageBit::COLOR_ATTACHMENT)) append("COLOR_ATT");
+    if (hasFlag(usage, TextureUsageBit::DEPTH_STENCIL_ATTACHMENT)) append("DS_ATT");
+    if (hasFlag(usage, TextureUsageBit::INPUT_ATTACHMENT)) append("INPUT_ATT");
     return s.empty() ? "NONE" : s;
 }
 
@@ -203,6 +271,163 @@ void appendJsonEscaped(std::ostringstream &oss, const ccstd::string &val) {
         }
     }
     oss.put('"');
+}
+
+bool astcBlockDims(GLenum internalFmt, uint32_t &bw, uint32_t &bh) noexcept {
+    switch (internalFmt) {
+        case GL_COMPRESSED_RGBA_ASTC_4x4_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR: bw = 4; bh = 4; return true;
+        case GL_COMPRESSED_RGBA_ASTC_5x4_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR: bw = 5; bh = 4; return true;
+        case GL_COMPRESSED_RGBA_ASTC_5x5_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR: bw = 5; bh = 5; return true;
+        case GL_COMPRESSED_RGBA_ASTC_6x5_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x5_KHR: bw = 6; bh = 5; return true;
+        case GL_COMPRESSED_RGBA_ASTC_6x6_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR: bw = 6; bh = 6; return true;
+        case GL_COMPRESSED_RGBA_ASTC_8x5_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x5_KHR: bw = 8; bh = 5; return true;
+        case GL_COMPRESSED_RGBA_ASTC_8x6_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x6_KHR: bw = 8; bh = 6; return true;
+        case GL_COMPRESSED_RGBA_ASTC_8x8_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR: bw = 8; bh = 8; return true;
+        case GL_COMPRESSED_RGBA_ASTC_10x5_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x5_KHR: bw = 10; bh = 5; return true;
+        case GL_COMPRESSED_RGBA_ASTC_10x6_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x6_KHR: bw = 10; bh = 6; return true;
+        case GL_COMPRESSED_RGBA_ASTC_10x8_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x8_KHR: bw = 10; bh = 8; return true;
+        case GL_COMPRESSED_RGBA_ASTC_10x10_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_10x10_KHR: bw = 10; bh = 10; return true;
+        case GL_COMPRESSED_RGBA_ASTC_12x10_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x10_KHR: bw = 12; bh = 10; return true;
+        case GL_COMPRESSED_RGBA_ASTC_12x12_KHR:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_12x12_KHR: bw = 12; bh = 12; return true;
+        default: return false;
+    }
+}
+
+uint32_t uncompressedBppByGLInternalFmt(GLenum fmt) noexcept {
+    switch (fmt) {
+        case GL_ALPHA:
+        case GL_LUMINANCE:
+        case GL_R8:
+        case GL_R8_SNORM:
+        case GL_R8UI:
+        case GL_R8I:
+            return 1;
+        case GL_LUMINANCE_ALPHA:
+        case GL_RG8:
+        case GL_RG8_SNORM:
+        case GL_RG8UI:
+        case GL_RG8I:
+        case GL_R16F:
+        case GL_R16UI:
+        case GL_R16I:
+        case GL_RGB565:
+        case GL_RGBA4:
+        case GL_RGB5_A1:
+            return 2;
+        case GL_RGB8:
+        case GL_SRGB8:
+        case GL_RGB8_SNORM:
+        case GL_RGB8UI:
+        case GL_RGB8I:
+            return 3;
+        case GL_RGBA8:
+        case GL_SRGB8_ALPHA8:
+        case GL_RGBA8_SNORM:
+        case GL_RGBA8UI:
+        case GL_RGBA8I:
+        case GL_RGB10_A2:
+        case GL_RGB10_A2UI:
+        case GL_R11F_G11F_B10F:
+        case GL_RGB9_E5:
+        case GL_RG16F:
+        case GL_RG16UI:
+        case GL_RG16I:
+        case GL_R32F:
+        case GL_R32UI:
+        case GL_R32I:
+        case GL_DEPTH_COMPONENT32F:
+        case GL_DEPTH24_STENCIL8:
+            return 4;
+        case GL_RGB16F:
+        case GL_RGB16UI:
+        case GL_RGB16I:
+            return 6;
+        case GL_RGBA16F:
+        case GL_RGBA16UI:
+        case GL_RGBA16I:
+        case GL_RG32F:
+        case GL_RG32UI:
+        case GL_RG32I:
+            return 8;
+        case GL_RGB32F:
+        case GL_RGB32UI:
+        case GL_RGB32I:
+            return 12;
+        case GL_RGBA32F:
+        case GL_RGBA32UI:
+        case GL_RGBA32I:
+            return 16;
+        default:
+            return 0;
+    }
+}
+
+uint64_t ceilDivU64(uint64_t a, uint64_t b) noexcept {
+    return b == 0 ? 0 : (a + b - 1) / b;
+}
+
+uint64_t computeCompressedLevelBytes(GLenum internalFmt, uint32_t w, uint32_t h, uint32_t d) noexcept {
+    uint32_t bw = 4;
+    uint32_t bh = 4;
+    uint64_t blockBytes = 0;
+    if (astcBlockDims(internalFmt, bw, bh)) {
+        blockBytes = 16;
+    } else {
+        switch (internalFmt) {
+            case GL_ETC1_RGB8_OES:
+            case GL_COMPRESSED_RGB8_ETC2:
+            case GL_COMPRESSED_SRGB8_ETC2:
+            case GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2:
+            case GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2:
+            case GL_COMPRESSED_R11_EAC:
+            case GL_COMPRESSED_SIGNED_R11_EAC:
+            case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+                bw = 4; bh = 4; blockBytes = 8;
+                break;
+            case GL_COMPRESSED_RGBA8_ETC2_EAC:
+            case GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC:
+            case GL_COMPRESSED_RG11_EAC:
+            case GL_COMPRESSED_SIGNED_RG11_EAC:
+            case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+            case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+            case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+            case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+                bw = 4; bh = 4; blockBytes = 16;
+                break;
+            case GL_COMPRESSED_RGB_PVRTC_2BPPV1_IMG:
+            case GL_COMPRESSED_RGBA_PVRTC_2BPPV1_IMG: {
+                const uint64_t bx = std::max<uint64_t>(2, ceilDivU64(w, 8));
+                const uint64_t by = std::max<uint64_t>(2, ceilDivU64(h, 4));
+                return bx * by * 8ULL * d;
+            }
+            case GL_COMPRESSED_RGB_PVRTC_4BPPV1_IMG:
+            case GL_COMPRESSED_RGBA_PVRTC_4BPPV1_IMG: {
+                const uint64_t bx = std::max<uint64_t>(2, ceilDivU64(w, 4));
+                const uint64_t by = std::max<uint64_t>(2, ceilDivU64(h, 4));
+                return bx * by * 8ULL * d;
+            }
+            default:
+                return 0;
+        }
+    }
+    return ceilDivU64(w, bw) * ceilDivU64(h, bh) * blockBytes * d;
 }
 
     #if CC_PLATFORM == CC_PLATFORM_ANDROID
@@ -240,6 +465,47 @@ void ensureDirExists(const ccstd::string &dirPath) {
     }
 }
     #endif
+
+const char *glInternalFmtToName(GLenum fmt) noexcept {
+    switch (fmt) {
+        case GL_RGBA8: return "GL_RGBA8";
+        case GL_SRGB8_ALPHA8: return "GL_SRGB8_ALPHA8";
+        case GL_RGB8: return "GL_RGB8";
+        case GL_SRGB8: return "GL_SRGB8";
+        case GL_RGB565: return "GL_RGB565";
+        case GL_RGBA4: return "GL_RGBA4";
+        case GL_RGB5_A1: return "GL_RGB5_A1";
+        case GL_R8: return "GL_R8";
+        case GL_RG8: return "GL_RG8";
+        case GL_RGBA16F: return "GL_RGBA16F";
+        case GL_RGBA32F: return "GL_RGBA32F";
+        case GL_DEPTH_COMPONENT16: return "GL_DEPTH_COMPONENT16";
+        case GL_DEPTH_COMPONENT24: return "GL_DEPTH_COMPONENT24";
+        case GL_DEPTH_COMPONENT32F: return "GL_DEPTH_COMPONENT32F";
+        case GL_DEPTH24_STENCIL8: return "GL_DEPTH24_STENCIL8";
+        case GL_COMPRESSED_RGB8_ETC2: return "ETC2_RGB8";
+        case GL_COMPRESSED_SRGB8_ETC2: return "ETC2_SRGB8";
+        case GL_COMPRESSED_RGBA8_ETC2_EAC: return "ETC2_RGBA8";
+        case GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC: return "ETC2_SRGB8_ALPHA8";
+        case GL_COMPRESSED_RGBA_ASTC_4x4_KHR: return "ASTC_4x4";
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR: return "ASTC_4x4_SRGB";
+        case GL_COMPRESSED_RGBA_ASTC_5x4_KHR: return "ASTC_5x4";
+        case GL_COMPRESSED_RGBA_ASTC_5x5_KHR: return "ASTC_5x5";
+        case GL_COMPRESSED_RGBA_ASTC_6x5_KHR: return "ASTC_6x5";
+        case GL_COMPRESSED_RGBA_ASTC_6x6_KHR: return "ASTC_6x6";
+        case GL_COMPRESSED_RGBA_ASTC_8x5_KHR: return "ASTC_8x5";
+        case GL_COMPRESSED_RGBA_ASTC_8x6_KHR: return "ASTC_8x6";
+        case GL_COMPRESSED_RGBA_ASTC_8x8_KHR: return "ASTC_8x8";
+        case GL_COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR: return "ASTC_8x8_SRGB";
+        case GL_COMPRESSED_RGBA_ASTC_10x5_KHR: return "ASTC_10x5";
+        case GL_COMPRESSED_RGBA_ASTC_10x6_KHR: return "ASTC_10x6";
+        case GL_COMPRESSED_RGBA_ASTC_10x8_KHR: return "ASTC_10x8";
+        case GL_COMPRESSED_RGBA_ASTC_10x10_KHR: return "ASTC_10x10";
+        case GL_COMPRESSED_RGBA_ASTC_12x10_KHR: return "ASTC_12x10";
+        case GL_COMPRESSED_RGBA_ASTC_12x12_KHR: return "ASTC_12x12";
+        default: return "GL_FMT";
+    }
+}
 
 constexpr uint64_t objectKey(ObjectType type, uint32_t typedID) noexcept {
     return (static_cast<uint64_t>(type) << 32U) | typedID;
@@ -649,6 +915,28 @@ GLES3GPUMemoryTracker::Impl &trackerImpl() {
     return *impl;
 }
 
+ccstd::string buildTextureSpecJson(const GLES3GPUTexture *tex, uint32_t width, uint32_t height) {
+    std::ostringstream oss;
+    oss << "{"
+        << "\"type\":\"" << textureTypeToStr(tex->type) << "\""
+        << ",\"gl_internal_fmt\":\"0x" << std::hex << tex->glInternalFmt << std::dec << "\""
+        << ",\"w\":" << width
+        << ",\"h\":" << height
+        << ",\"d\":" << tex->depth
+        << ",\"layers\":" << tex->arrayLayer
+        << ",\"mips\":" << tex->mipLevel
+        << ",\"defined_level\":" << (tex->type == TextureType::TEX2D && tex->glSamples <= 1 &&
+                                          hasFlag(tex->flags, TextureFlagBit::MUTABLE_STORAGE)
+                                      ? std::to_string(tex->mipLevel) : "null")
+        << ",\"samples\":" << std::max<GLint>(1, tex->glSamples)
+        << ",\"use_rb\":" << (tex->useRenderBuffer ? "true" : "false")
+        << ",\"mutable\":" << (hasFlag(tex->flags, TextureFlagBit::MUTABLE_STORAGE) ? "true" : "false")
+        << ",\"lazy\":" << (hasFlag(tex->flags, TextureFlagBit::LAZILY_ALLOCATED) ? "true" : "false")
+        << ",\"usage\":\"" << formatTextureUsageFlags(tex->usage) << "\""
+        << "}";
+    return oss.str();
+}
+
 ccstd::string buildBufferSpecJson(const GLES3GPUBuffer *buf) {
     std::ostringstream oss;
     oss << "{"
@@ -681,6 +969,59 @@ GLES3GPUMemoryTracker::ScopedATraceSection::~ScopedATraceSection() noexcept {
 GLES3GPUMemoryTracker &GLES3GPUMemoryTracker::getInstance() noexcept {
     static GLES3GPUMemoryTracker instance;
     return instance;
+}
+
+uint64_t GLES3GPUMemoryTracker::computeGLTextureStorageBytes(const GLES3GPUTexture *gpuTexture) noexcept {
+    if (gpuTexture == nullptr ||
+        gpuTexture->swapchain != nullptr ||
+        hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_OES) ||
+        hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_NORMAL) ||
+        gpuTexture->width == 0U || gpuTexture->height == 0U) {
+        return 0ULL;
+    }
+
+    const uint32_t samples = static_cast<uint32_t>(std::max<GLint>(1, gpuTexture->glSamples));
+    if (gpuTexture->useRenderBuffer || gpuTexture->glRenderbuffer != 0U) {
+        const uint32_t bpp = uncompressedBppByGLInternalFmt(gpuTexture->glInternalFmt);
+        if (bpp == 0U) {
+            return 0ULL;
+        }
+        return static_cast<uint64_t>(gpuTexture->width) *
+               static_cast<uint64_t>(gpuTexture->height) *
+               static_cast<uint64_t>(bpp) *
+               static_cast<uint64_t>(samples);
+    }
+
+    const uint32_t levels = gpuTexture->type == TextureType::TEX2D && samples == 1 &&
+                                    hasFlag(gpuTexture->flags, TextureFlagBit::MUTABLE_STORAGE)
+                                ? 1U
+                                : std::max(1U, gpuTexture->mipLevel);
+    uint32_t w = gpuTexture->width;
+    uint32_t h = gpuTexture->height;
+    uint32_t d = gpuTexture->type == TextureType::TEX3D ? std::max(1U, gpuTexture->depth) : 1U;
+    uint64_t facesOrLayers = 1ULL;
+    if (gpuTexture->type == TextureType::CUBE) {
+        facesOrLayers = 6ULL;
+    } else if (gpuTexture->type == TextureType::TEX2D_ARRAY) {
+        facesOrLayers = static_cast<uint64_t>(std::max(1U, gpuTexture->arrayLayer));
+    }
+
+    const uint32_t bpp = uncompressedBppByGLInternalFmt(gpuTexture->glInternalFmt);
+    uint64_t perSliceTotal = 0ULL;
+    for (uint32_t lvl = 0; lvl < levels; ++lvl) {
+        if (bpp > 0U) {
+            perSliceTotal += static_cast<uint64_t>(w) * static_cast<uint64_t>(h) * static_cast<uint64_t>(d) * bpp;
+        } else {
+            perSliceTotal += computeCompressedLevelBytes(gpuTexture->glInternalFmt, w, h, d);
+        }
+        w = std::max(1U, w >> 1U);
+        h = std::max(1U, h >> 1U);
+        if (gpuTexture->type == TextureType::TEX3D) {
+            d = std::max(1U, d >> 1U);
+        }
+    }
+
+    return perSliceTotal * facesOrLayers * static_cast<uint64_t>(samples);
 }
 
 void GLES3GPUMemoryTracker::onShareGroupCreate(void *eglContext, uint32_t glMinorVersion) noexcept {
@@ -874,6 +1215,50 @@ void GLES3GPUMemoryTracker::onObjectDestroyed(ObjectType type, uint32_t typedID)
     st.objectsByKey.erase(objectKey(type, typedID));
 }
 
+void GLES3GPUMemoryTracker::onTextureViewInit(uint32_t viewTypedID, const GLES3GPUTextureView *view) noexcept {
+    if (viewTypedID == 0U || view == nullptr || view->gpuTexture == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    auto &meta = st.objectsByKey[objectKey(ObjectType::TEXTURE, viewTypedID)];
+    meta.objectType = ObjectType::TEXTURE;
+    meta.typedID = viewTypedID;
+    meta.parentTypedID = view->gpuTexture->diagTypedID;
+    meta.viewOffset = view->baseLevel;
+    meta.viewRange = view->levelCount;
+
+    Impl::EventFields f;
+    f.event = "TEXTURE_VIEW_INIT";
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = viewTypedID;
+    f.logicalBytes = 0;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onSwapchainTextureInit(uint32_t typedID, const GLES3GPUTexture *gpuTexture) noexcept {
+    if (typedID == 0U || gpuTexture == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    auto &meta = st.objectsByKey[objectKey(ObjectType::TEXTURE, typedID)];
+    meta.objectType = ObjectType::TEXTURE;
+    meta.typedID = typedID;
+    if (meta.category == "untagged") {
+        meta.category = "swapchain_tex";
+    }
+
+    const ccstd::string spec = buildTextureSpecJson(gpuTexture, gpuTexture->width, gpuTexture->height);
+    Impl::EventFields f;
+    f.event = "SWAPCHAIN_TEXTURE_INIT";
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = typedID;
+    f.specJson = &spec;
+    f.logicalBytes = 0;
+    st.writeEventLocked(f, false);
+}
+
 void GLES3GPUMemoryTracker::onBufferViewInit(uint32_t viewTypedID, uint32_t parentTypedID, uint32_t offset, uint32_t range) noexcept {
     if (viewTypedID == 0U) {
         return;
@@ -895,6 +1280,47 @@ void GLES3GPUMemoryTracker::onBufferViewInit(uint32_t viewTypedID, uint32_t pare
     st.writeEventLocked(f, false);
 }
 
+void GLES3GPUMemoryTracker::onSwapchainSurfaceChange(uint32_t swapchainTypedID,
+                                                     const char *eventName,
+                                                     uint32_t width,
+                                                     uint32_t height,
+                                                     void *eglSurface) noexcept {
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+
+    auto prevIt = st.activeSurfaces.find(swapchainTypedID);
+    const uint64_t prevBytes = prevIt != st.activeSurfaces.end() ? prevIt->second.estBytes : 0ULL;
+    uint64_t nextBytes = 0ULL;
+    if (eglSurface != nullptr && eglSurface != EGL_NO_SURFACE && width > 0U && height > 0U) {
+        nextBytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
+        st.activeSurfaces[swapchainTypedID] = {swapchainTypedID, nextBytes};
+    } else {
+        st.activeSurfaces.erase(swapchainTypedID);
+    }
+
+    if (st.swapchainEstSurfaceBytes >= prevBytes) {
+        st.swapchainEstSurfaceBytes -= prevBytes;
+    } else {
+        st.swapchainEstSurfaceBytes = 0;
+    }
+    st.swapchainEstSurfaceBytes += nextBytes;
+
+    std::ostringstream spec;
+    spec << "{\"w\":" << width << ",\"h\":" << height
+         << ",\"egl_surface\":\"0x" << std::hex << reinterpret_cast<uintptr_t>(eglSurface) << std::dec << "\"}";
+    const ccstd::string specStr = spec.str();
+
+    Impl::EventFields f;
+    f.event = eventName;
+    f.objType = ObjectType::SWAPCHAIN;
+    f.typedID = swapchainTypedID;
+    f.logicalBytes = nextBytes;
+    f.prevLogicalBytes = prevBytes;
+    f.specJson = &specStr;
+    st.writeEventLocked(f, true);
+    st.pushATraceCountersLocked();
+}
+
 void GLES3GPUMemoryTracker::onStorageFailure(ObjectType type, uint32_t typedID, uint64_t requestedBytes,
                                             GLenum error, const char *operation) noexcept {
     auto &st = trackerImpl();
@@ -913,6 +1339,345 @@ void GLES3GPUMemoryTracker::onStorageFailure(ObjectType type, uint32_t typedID, 
     f.reason = operation;
     f.extraJsonFields = &extra;
     st.writeEventLocked(f, true);
+}
+
+void GLES3GPUMemoryTracker::onTextureDeferredMSAA(GLES3GPUTexture *gpuTexture) noexcept {
+    if (gpuTexture == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    const ccstd::string spec = buildTextureSpecJson(gpuTexture, gpuTexture->width, gpuTexture->height);
+
+    Impl::EventFields f;
+    f.event = "GFX_INIT_DEFERRED_MSAA";
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = gpuTexture->diagTypedID;
+    f.specJson = &spec;
+    f.logicalBytes = 0;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onTextureStorageAlloc(GLES3GPUTexture *gpuTexture, const char *eventOverride, uint32_t imageWidth, uint32_t imageHeight, uint32_t samples) noexcept {
+    if (gpuTexture == nullptr || gpuTexture->glTexture == 0U) {
+        return;
+    }
+    const bool isExternal = hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_OES) ||
+                            hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_NORMAL);
+    const bool imageRedefined = eventOverride && std::strcmp(eventOverride, "GL_TEXTURE_IMAGE_REDEFINED") == 0;
+    const uint32_t width = imageRedefined ? imageWidth : gpuTexture->width;
+    const uint32_t height = imageRedefined ? imageHeight : gpuTexture->height;
+    GLES3GPUTexture storage = *gpuTexture;
+    storage.width = width;
+    storage.height = height;
+    if (samples > 0) {
+        storage.glSamples = static_cast<GLint>(samples);
+    }
+    if (storage.glSamples > 1) {
+        storage.mipLevel = 1;
+    }
+    const uint64_t newBytes = computeGLTextureStorageBytes(&storage);
+    const ccstd::string spec = buildTextureSpecJson(&storage, width, height);
+
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    gpuTexture->diagFirstUploaded = false;
+    st.confirmStorageLocked(ObjectType::TEXTURE, gpuTexture->diagTypedID);
+
+    auto it = st.activeStorages.find(gpuTexture);
+    const bool hadExisting = (it != st.activeStorages.end());
+    uint64_t prevBytes = 0;
+    uint32_t objGen = 0;
+    uint32_t storageGen = 1;
+    bool isRealloc = hadExisting;
+    if (hadExisting) {
+        prevBytes = it->second.allocatedLogicalBytes;
+        storageGen = it->second.storageGen + 1U;
+        if (it->second.glName == gpuTexture->glTexture && it->second.glNamespace == GLNamespace::TEXTURE) {
+            objGen = it->second.objGen;
+        } else {
+            objGen = st.nextGLObjectGen(GLNamespace::TEXTURE, gpuTexture->glTexture);
+        }
+        st.subtractStorageFromTotalsLocked(it->second);
+    } else {
+        objGen = st.nextGLObjectGen(GLNamespace::TEXTURE, gpuTexture->glTexture);
+        if (auto metaIt = st.objectsByKey.find(objectKey(ObjectType::TEXTURE, gpuTexture->diagTypedID));
+            metaIt != st.objectsByKey.end() && metaIt->second.lastStorageGen > 0U) {
+            storageGen = metaIt->second.lastStorageGen + 1U;
+            isRealloc = true;
+        }
+    }
+
+    ActiveStorageRecord rec;
+    rec.typedID = gpuTexture->diagTypedID;
+    rec.shareGroupID = st.shareGroupID;
+    rec.glNamespace = GLNamespace::TEXTURE;
+    rec.glName = gpuTexture->glTexture;
+    rec.objGen = objGen;
+    rec.storageGen = storageGen;
+    if (imageRedefined && hadExisting) {
+        rec.generatedMipBytes = std::move(it->second.generatedMipBytes);
+    }
+    rec.allocatedLogicalBytes = newBytes;
+    for (const uint64_t mipBytes : rec.generatedMipBytes) {
+        rec.allocatedLogicalBytes += mipBytes;
+    }
+    rec.isCpuTransfer = false;
+    rec.width = width;
+    rec.height = height;
+    rec.specJson = spec;
+    {
+        char sbuf[160];
+        std::snprintf(sbuf, sizeof(sbuf), "%ux%u %s(0x%x) mips=%u",
+                      width, height,
+                      glInternalFmtToName(gpuTexture->glInternalFmt),
+                      static_cast<unsigned>(gpuTexture->glInternalFmt),
+                      std::max<uint32_t>(1U, gpuTexture->mipLevel));
+        rec.specSummary = sbuf;
+    }
+    rec.shortLabel = st.buildLabelLocked("T", ObjectType::TEXTURE, rec.typedID, objGen, storageGen);
+
+    st.activeStorages[gpuTexture] = rec;
+    if (!isExternal) {
+        st.addStorageToTotalsLocked(rec);
+        st.applyGLObjectLabelLocked(GL_TEXTURE, gpuTexture->glTexture, rec.shortLabel);
+    }
+
+    const char *evt = eventOverride ? eventOverride
+                                    : (isExternal ? "EXTERNAL_TEXTURE_ATTACH"
+                                                  : (isRealloc ? "GL_STORAGE_REALLOC" : "GL_STORAGE_ALLOC"));
+    Impl::EventFields f;
+    f.event = evt;
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = rec.typedID;
+    f.glType = "GL_TEXTURE";
+    f.glName = rec.glName;
+    f.objGen = rec.objGen;
+    f.storageGen = rec.storageGen;
+    f.logicalBytes = rec.allocatedLogicalBytes;
+    f.prevLogicalBytes = prevBytes;
+    f.specJson = &rec.specJson;
+    st.writeEventLocked(f, false);
+    st.pushATraceCountersLocked();
+
+    if (st.atrace.canTrace()) {
+        st.atrace.beginSection(sanitizeATraceText(rec.shortLabel).c_str());
+        st.atrace.endSection();
+    }
+}
+
+void GLES3GPUMemoryTracker::onRenderbufferStorageAlloc(GLES3GPUTexture *gpuTexture, bool fromFramebufferFinalize) noexcept {
+    if (gpuTexture == nullptr || gpuTexture->glRenderbuffer == 0U) {
+        return;
+    }
+    const uint64_t newBytes = computeGLTextureStorageBytes(gpuTexture);
+    const ccstd::string spec = buildTextureSpecJson(gpuTexture, gpuTexture->width, gpuTexture->height);
+
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    st.confirmStorageLocked(ObjectType::TEXTURE, gpuTexture->diagTypedID);
+
+    auto it = st.activeStorages.find(gpuTexture);
+    const bool hadExisting = (it != st.activeStorages.end());
+    uint64_t prevBytes = 0;
+    uint32_t objGen = 0;
+    uint32_t storageGen = 1;
+    bool isRealloc = hadExisting;
+    if (hadExisting) {
+        prevBytes = it->second.allocatedLogicalBytes;
+        storageGen = it->second.storageGen + 1U;
+        if (it->second.glName == gpuTexture->glRenderbuffer && it->second.glNamespace == GLNamespace::RENDERBUFFER) {
+            objGen = it->second.objGen;
+        } else {
+            objGen = st.nextGLObjectGen(GLNamespace::RENDERBUFFER, gpuTexture->glRenderbuffer);
+        }
+        st.subtractStorageFromTotalsLocked(it->second);
+    } else {
+        objGen = st.nextGLObjectGen(GLNamespace::RENDERBUFFER, gpuTexture->glRenderbuffer);
+        if (auto metaIt = st.objectsByKey.find(objectKey(ObjectType::TEXTURE, gpuTexture->diagTypedID));
+            metaIt != st.objectsByKey.end() && metaIt->second.lastStorageGen > 0U) {
+            storageGen = metaIt->second.lastStorageGen + 1U;
+            isRealloc = true;
+        }
+    }
+
+    ActiveStorageRecord rec;
+    rec.typedID = gpuTexture->diagTypedID;
+    rec.shareGroupID = st.shareGroupID;
+    rec.glNamespace = GLNamespace::RENDERBUFFER;
+    rec.glName = gpuTexture->glRenderbuffer;
+    rec.objGen = objGen;
+    rec.storageGen = storageGen;
+    rec.allocatedLogicalBytes = newBytes;
+    rec.isCpuTransfer = false;
+    rec.specJson = spec;
+    {
+        char sbuf[160];
+        std::snprintf(sbuf, sizeof(sbuf), "%ux%u %s(0x%x) samples=%d",
+                      gpuTexture->width, gpuTexture->height,
+                      glInternalFmtToName(gpuTexture->glInternalFmt),
+                      static_cast<unsigned>(gpuTexture->glInternalFmt),
+                      std::max<GLint>(1, gpuTexture->glSamples));
+        rec.specSummary = sbuf;
+    }
+    rec.shortLabel = st.buildLabelLocked("RB", ObjectType::TEXTURE, rec.typedID, objGen, storageGen);
+
+    st.activeStorages[gpuTexture] = rec;
+    st.addStorageToTotalsLocked(rec);
+    st.applyGLObjectLabelLocked(GL_RENDERBUFFER, gpuTexture->glRenderbuffer, rec.shortLabel);
+
+    const char *evt = fromFramebufferFinalize ? "GL_RB_LAZY_MSAA_ALLOC"
+                                              : (isRealloc ? "GL_RB_STORAGE_REALLOC" : "GL_RB_STORAGE_ALLOC");
+    Impl::EventFields f;
+    f.event = evt;
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = rec.typedID;
+    f.glType = "GL_RENDERBUFFER";
+    f.glName = rec.glName;
+    f.objGen = rec.objGen;
+    f.storageGen = rec.storageGen;
+    f.logicalBytes = newBytes;
+    f.prevLogicalBytes = prevBytes;
+    f.specJson = &rec.specJson;
+    st.writeEventLocked(f, false);
+    st.pushATraceCountersLocked();
+
+    if (st.atrace.canTrace()) {
+        st.atrace.beginSection(sanitizeATraceText(rec.shortLabel).c_str());
+        st.atrace.endSection();
+    }
+}
+
+void GLES3GPUMemoryTracker::onTextureDestroyGL(GLES3GPUTexture *gpuTexture) noexcept {
+    if (gpuTexture == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+
+    auto it = st.activeStorages.find(gpuTexture);
+    const bool isExternal = hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_OES) ||
+                            hasFlag(gpuTexture->flags, TextureFlagBit::EXTERNAL_NORMAL);
+    if (it != st.activeStorages.end()) {
+        const ActiveStorageRecord rec = it->second;
+        if (!isExternal) {
+            st.subtractStorageFromTotalsLocked(rec);
+        }
+        Impl::EventFields f;
+        f.event = isExternal ? "EXTERNAL_TEXTURE_DETACH" : "GL_DELETE_SUBMIT";
+        f.objType = ObjectType::TEXTURE;
+        f.typedID = rec.typedID;
+        f.glType = glNamespaceToStr(rec.glNamespace);
+        f.glName = rec.glName;
+        f.objGen = rec.objGen;
+        f.storageGen = rec.storageGen;
+        f.logicalBytes = 0;
+        f.prevLogicalBytes = rec.allocatedLogicalBytes;
+        f.specJson = &rec.specJson;
+        st.writeEventLocked(f, false);
+
+        st.activeStorages.erase(it);
+        st.confirmStorageLocked(ObjectType::TEXTURE, gpuTexture->diagTypedID);
+        auto metaIt = st.objectsByKey.find(objectKey(ObjectType::TEXTURE, gpuTexture->diagTypedID));
+        if (metaIt != st.objectsByKey.end() && !metaIt->second.destroyRequested) {
+            metaIt->second.lastStorageGen = rec.storageGen;
+        }
+        st.pushATraceCountersLocked();
+    }
+}
+
+void GLES3GPUMemoryTracker::onFirstTextureUpload(GLES3GPUTexture *gpuTexture) noexcept {
+    if (gpuTexture == nullptr || gpuTexture->glTexture == 0U || gpuTexture->diagFirstUploaded) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    const auto *meta = st.findMetaLocked(ObjectType::TEXTURE, gpuTexture->diagTypedID);
+    auto it = st.activeStorages.find(gpuTexture);
+    if (it == st.activeStorages.end() || (meta && meta->storageUnknown) || glGetError() != GL_NO_ERROR) {
+        return;
+    }
+    gpuTexture->diagFirstUploaded = true;
+    Impl::EventFields f;
+    f.event = "FIRST_TEXTURE_UPLOAD";
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = it->second.typedID;
+    f.glType = glNamespaceToStr(it->second.glNamespace);
+    f.glName = it->second.glName;
+    f.objGen = it->second.objGen;
+    f.storageGen = it->second.storageGen;
+    f.logicalBytes = it->second.allocatedLogicalBytes;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onTextureMipmapsGenerated(GLES3GPUTexture *gpuTexture, GLenum target) noexcept {
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    auto it = st.activeStorages.find(gpuTexture);
+    if (it == st.activeStorages.end() || it->second.mipmapsReported) {
+        return;
+    }
+    auto &rec = it->second;
+    rec.mipmapsReported = true;
+    GLint baseLevel = 0;
+    GLint maxLevel = 0;
+    glGetTexParameteriv(target, GL_TEXTURE_BASE_LEVEL, &baseLevel);
+    glGetTexParameteriv(target, GL_TEXTURE_MAX_LEVEL, &maxLevel);
+
+    const bool mutableStorage = gpuTexture->type == TextureType::TEX2D &&
+                                hasFlag(gpuTexture->flags, TextureFlagBit::MUTABLE_STORAGE);
+    const bool known = baseLevel >= 0 && maxLevel >= baseLevel &&
+                       (!mutableStorage || static_cast<uint32_t>(baseLevel) == gpuTexture->mipLevel);
+    uint32_t generatedLevels = 0;
+    const uint64_t previousBytes = rec.allocatedLogicalBytes;
+    if (known) {
+        const auto base = static_cast<uint32_t>(baseLevel);
+        const uint32_t depth = gpuTexture->type == TextureType::TEX3D ? gpuTexture->depth : 1U;
+        uint32_t extent = std::max({rec.width, rec.height, depth});
+        for (uint32_t i = 0; !mutableStorage && i < base && extent > 1U; ++i) {
+            extent >>= 1U;
+        }
+        uint32_t last = static_cast<uint32_t>(maxLevel);
+        if (!mutableStorage) {
+            last = std::min(last, std::max(1U, gpuTexture->mipLevel) - 1U);
+        }
+        for (; extent > 1U && base + generatedLevels < last; extent >>= 1U) {
+            ++generatedLevels;
+        }
+        if (mutableStorage) {
+            st.subtractStorageFromTotalsLocked(rec);
+            const uint32_t bpp = uncompressedBppByGLInternalFmt(gpuTexture->glInternalFmt);
+            rec.allocatedLogicalBytes = static_cast<uint64_t>(rec.width) * rec.height * bpp;
+            rec.generatedMipBytes.resize(std::max<size_t>(generatedLevels, rec.generatedMipBytes.size()));
+            uint32_t width = rec.width;
+            uint32_t height = rec.height;
+            for (uint32_t i = 0; i < generatedLevels; ++i) {
+                width = std::max(1U, width >> 1U);
+                height = std::max(1U, height >> 1U);
+                rec.generatedMipBytes[i] = static_cast<uint64_t>(width) * height * bpp;
+            }
+            for (const uint64_t mipBytes : rec.generatedMipBytes) {
+                rec.allocatedLogicalBytes += mipBytes;
+            }
+            st.addStorageToTotalsLocked(rec);
+        }
+    }
+
+    const ccstd::string extra = "\"base_level\":" + std::to_string(baseLevel) +
+                                ",\"generated_levels\":" + (known ? std::to_string(generatedLevels) : "null");
+    Impl::EventFields f;
+    f.event = "TEXTURE_MIPMAPS_GENERATED";
+    f.objType = ObjectType::TEXTURE;
+    f.typedID = rec.typedID;
+    f.glType = "GL_TEXTURE";
+    f.glName = rec.glName;
+    f.objGen = rec.objGen;
+    f.storageGen = rec.storageGen;
+    f.logicalBytes = rec.allocatedLogicalBytes;
+    f.prevLogicalBytes = previousBytes;
+    f.specJson = &rec.specJson;
+    f.extraJsonFields = &extra;
+    st.writeEventLocked(f);
 }
 
 void GLES3GPUMemoryTracker::onBufferStorageAlloc(GLES3GPUBuffer *gpuBuffer, bool isResize) noexcept {
@@ -1055,6 +1820,125 @@ void GLES3GPUMemoryTracker::onFirstBufferUpload(GLES3GPUBuffer *gpuBuffer) noexc
     f.objGen = it->second.objGen;
     f.storageGen = it->second.storageGen;
     f.logicalBytes = it->second.allocatedLogicalBytes;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onFramebufferFinalize(GLES3GPUFramebuffer *gpuFBO,
+                                                  GLuint fboHandle,
+                                                  bool isResolveFBO,
+                                                  bool isSwapchain, GLenum status) noexcept {
+    if (gpuFBO == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+
+    const uint32_t objGen = isSwapchain ? 0U : st.nextGLObjectGen(GLNamespace::FRAMEBUFFER, fboHandle);
+    if (!isSwapchain && fboHandle != 0U && status == GL_FRAMEBUFFER_COMPLETE) {
+        const ccstd::string label = st.buildLabelLocked(isResolveFBO ? "FBO_RES" : "FBO", ObjectType::FRAMEBUFFER, gpuFBO->diagTypedID, objGen, 1U);
+        st.applyGLObjectLabelLocked(GL_FRAMEBUFFER, fboHandle, label);
+    }
+
+    std::ostringstream spec;
+    spec << "{\"w\":" << gpuFBO->width
+         << ",\"h\":" << gpuFBO->height
+         << ",\"is_resolve\":" << (isResolveFBO ? "true" : "false")
+         << ",\"is_swapchain\":" << (isSwapchain ? "true" : "false")
+         << ",\"status\":" << status
+         << ",\"color_att_ids\":[";
+    for (size_t i = 0; i < gpuFBO->gpuColorViews.size(); ++i) {
+        if (i > 0) spec << ",";
+        const auto *v = gpuFBO->gpuColorViews[i];
+        spec << (v && v->gpuTexture ? v->gpuTexture->diagTypedID : 0U);
+    }
+    spec << "],\"ds_att_id\":"
+         << (gpuFBO->gpuDepthStencilView && gpuFBO->gpuDepthStencilView->gpuTexture
+                 ? gpuFBO->gpuDepthStencilView->gpuTexture->diagTypedID
+                 : 0U)
+         << ",\"ds_resolve_att_id\":"
+         << (gpuFBO->gpuDepthStencilResolveView && gpuFBO->gpuDepthStencilResolveView->gpuTexture
+                 ? gpuFBO->gpuDepthStencilResolveView->gpuTexture->diagTypedID
+                 : 0U)
+         << "}";
+    const ccstd::string specStr = spec.str();
+
+    Impl::EventFields f;
+    f.event = status == GL_FRAMEBUFFER_COMPLETE ? "FBO_FINALIZE" : "FBO_INCOMPLETE";
+    f.objType = ObjectType::FRAMEBUFFER;
+    f.typedID = gpuFBO->diagTypedID;
+    f.glType = "GL_FRAMEBUFFER";
+    f.glName = fboHandle;
+    f.objGen = objGen;
+    f.storageGen = 1;
+    f.logicalBytes = 0;
+    f.specJson = &specStr;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onImplicitMSAAAttachment(const GLES3GPUFramebuffer *gpuFBO, GLuint fboHandle,
+                                                     GLenum attachment, const GLES3GPUTextureView *view,
+                                                     GLint samples) noexcept {
+    if (gpuFBO == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    const ccstd::string extra = "\"attachment\":" + std::to_string(attachment) +
+                                ",\"texture_typed_id\":" + std::to_string(view->gpuTexture->diagTypedID) +
+                                ",\"mip_level\":" + std::to_string(view->baseLevel) +
+                                ",\"requested_samples\":" + std::to_string(samples) +
+                                ",\"driver_storage_bytes\":null";
+    Impl::EventFields f;
+    f.event = "FBO_IMPLICIT_MSAA_ATTACHMENT";
+    f.objType = ObjectType::FRAMEBUFFER;
+    f.typedID = gpuFBO->diagTypedID;
+    f.glType = "GL_FRAMEBUFFER";
+    f.glName = fboHandle;
+    f.extraJsonFields = &extra;
+    st.writeEventLocked(f);
+}
+
+void GLES3GPUMemoryTracker::onFramebufferDestroyGL(GLES3GPUFramebuffer *gpuFBO,
+                                                   GLuint fboHandle,
+                                                   bool isResolveFBO) noexcept {
+    if (gpuFBO == nullptr) {
+        return;
+    }
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    std::ostringstream spec;
+    spec << "{\"is_resolve\":" << (isResolveFBO ? "true" : "false") << "}";
+    const ccstd::string specStr = spec.str();
+
+    Impl::EventFields f;
+    f.event = "FBO_DELETE_SUBMIT";
+    f.objType = ObjectType::FRAMEBUFFER;
+    f.typedID = gpuFBO->diagTypedID;
+    f.glType = "GL_FRAMEBUFFER";
+    f.glName = fboHandle;
+    f.specJson = &specStr;
+    st.writeEventLocked(f, false);
+}
+
+void GLES3GPUMemoryTracker::onInternalCacheFBOChange(const char *eventName,
+                                                     GLuint fboHandle,
+                                                     GLuint targetResource,
+                                                     bool isTexture,
+                                                     uint32_t mipLevel) noexcept {
+    auto &st = trackerImpl();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    std::ostringstream spec;
+    spec << "{\"target_gl_res\":" << targetResource
+         << ",\"target_is_tex\":" << (isTexture ? "true" : "false")
+         << ",\"mip\":" << mipLevel << "}";
+    const ccstd::string specStr = spec.str();
+
+    Impl::EventFields f;
+    f.event = eventName;
+    f.objType = ObjectType::FRAMEBUFFER;
+    f.glType = "GL_FRAMEBUFFER";
+    f.glName = fboHandle;
+    f.specJson = &specStr;
     st.writeEventLocked(f, false);
 }
 

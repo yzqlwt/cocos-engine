@@ -26,6 +26,7 @@
 
 #include "GLES3Commands.h"
 #include "GLES3Device.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3Swapchain.h"
 #include "GLES3Texture.h"
 #include "base/Macros.h"
@@ -36,6 +37,7 @@ namespace gfx {
 
 GLES3Texture::GLES3Texture() {
     _typedID = generateObjectID<decltype(this)>();
+    CC_GLES3_MEM_TRACK(onObjectConstruct(ObjectType::TEXTURE, _typedID));
 }
 
 GLES3Texture::~GLES3Texture() {
@@ -44,6 +46,9 @@ GLES3Texture::~GLES3Texture() {
 
 void GLES3Texture::doInit(const TextureInfo & /*info*/) {
     _gpuTexture = ccnew GLES3GPUTexture;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    _gpuTexture->diagTypedID = _typedID;
+#endif
     _gpuTexture->type = _info.type;
     _gpuTexture->format = _info.format;
     _gpuTexture->usage = _info.usage;
@@ -87,6 +92,7 @@ void GLES3Texture::doInit(const TextureViewInfo & /*info*/) {
 
     _gpuTextureView = ccnew GLES3GPUTextureView;
     createTextureView();
+    CC_GLES3_MEM_TRACK(onTextureViewInit(_typedID, _gpuTextureView));
 }
 
 void GLES3Texture::createTextureView() {
@@ -104,6 +110,7 @@ void GLES3Texture::createTextureView() {
 }
 
 void GLES3Texture::doDestroy() {
+    CC_GLES3_MEM_TRACK(onGfxDestroyRequest(ObjectType::TEXTURE, _typedID));
     CC_SAFE_DELETE(_gpuTextureView);
     if (_gpuTexture) {
         if (!_isTextureView) {
@@ -118,6 +125,7 @@ void GLES3Texture::doDestroy() {
         }
         _gpuTexture = nullptr;
     }
+    CC_GLES3_MEM_TRACK(onObjectDestroyed(ObjectType::TEXTURE, _typedID));
 }
 
 void GLES3Texture::doResize(uint32_t width, uint32_t height, uint32_t size) {
@@ -162,6 +170,9 @@ uint32_t GLES3Texture::getGLTextureHandle() const noexcept {
 
 void GLES3Texture::doInit(const SwapchainTextureInfo & /*info*/) {
     _gpuTexture = ccnew GLES3GPUTexture;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    _gpuTexture->diagTypedID = _typedID;
+#endif
     _gpuTexture->type = _info.type;
     _gpuTexture->format = _info.format;
     _gpuTexture->usage = _info.usage;
@@ -177,6 +188,7 @@ void GLES3Texture::doInit(const SwapchainTextureInfo & /*info*/) {
     _gpuTexture->swapchain = static_cast<GLES3Swapchain *>(_swapchain)->gpuSwapchain();
     _gpuTextureView = ccnew GLES3GPUTextureView;
     createTextureView();
+    CC_GLES3_MEM_TRACK(onSwapchainTextureInit(_typedID, _gpuTexture));
 }
 
 } // namespace gfx

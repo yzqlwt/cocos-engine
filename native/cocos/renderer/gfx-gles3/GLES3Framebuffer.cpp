@@ -27,6 +27,7 @@
 #include "GLES3Commands.h"
 #include "GLES3Device.h"
 #include "GLES3Framebuffer.h"
+#include "GLES3GPUMemoryTracker.h"
 #include "GLES3RenderPass.h"
 #include "GLES3Texture.h"
 
@@ -35,6 +36,7 @@ namespace gfx {
 
 GLES3Framebuffer::GLES3Framebuffer() {
     _typedID = generateObjectID<decltype(this)>();
+    CC_GLES3_MEM_TRACK(onObjectConstruct(ObjectType::FRAMEBUFFER, _typedID));
 }
 
 GLES3Framebuffer::~GLES3Framebuffer() {
@@ -57,6 +59,13 @@ void GLES3Framebuffer::updateExtent() {
 
 void GLES3Framebuffer::doInit(const FramebufferInfo & /*info*/) {
     _gpuFBO = ccnew GLES3GPUFramebuffer;
+#if CC_USE_GLES3_GPU_MEM_DIAG
+    _gpuFBO->diagTypedID = _typedID;
+    _gpuFBO->framebuffer.ownerFBO = _gpuFBO;
+    _gpuFBO->framebuffer.isResolveFBO = false;
+    _gpuFBO->resolveFramebuffer.ownerFBO = _gpuFBO;
+    _gpuFBO->resolveFramebuffer.isResolveFBO = true;
+#endif
     updateExtent();
 
     _gpuFBO->gpuRenderPass = static_cast<GLES3RenderPass *>(_renderPass)->gpuRenderPass();
@@ -83,6 +92,7 @@ void GLES3Framebuffer::doInit(const FramebufferInfo & /*info*/) {
 }
 
 void GLES3Framebuffer::doDestroy() {
+    CC_GLES3_MEM_TRACK(onGfxDestroyRequest(ObjectType::FRAMEBUFFER, _typedID));
     if (_gpuFBO) {
         cmdFuncGLES3DestroyFramebuffer(GLES3Device::getInstance(), _gpuFBO);
 
@@ -102,6 +112,7 @@ void GLES3Framebuffer::doDestroy() {
         delete _gpuFBO;
         _gpuFBO = nullptr;
     }
+    CC_GLES3_MEM_TRACK(onObjectDestroyed(ObjectType::FRAMEBUFFER, _typedID));
 }
 
 } // namespace gfx
