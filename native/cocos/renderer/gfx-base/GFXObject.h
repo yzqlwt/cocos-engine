@@ -23,6 +23,7 @@
 ****************************************************************************/
 
 #pragma once
+#include <atomic>
 #include "GFXDef.h"
 
 namespace cc {
@@ -44,8 +45,8 @@ public:
 protected:
     template <typename T>
     static uint32_t generateObjectID() noexcept {
-        static uint32_t generator = 1 << 16;
-        return ++generator;
+        static std::atomic<uint32_t> generator{1U << 16U};
+        return generator.fetch_add(1U, std::memory_order_relaxed) + 1U;
     }
 
     static constexpr uint32_t INVALID_OBJECT_ID = 0;
