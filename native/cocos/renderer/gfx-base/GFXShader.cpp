@@ -50,6 +50,12 @@ void Shader::initialize(const ShaderInfo &info) {
     doInit(info);
 }
 
+void Shader::releaseStageSources() {
+    for (auto &stage : _stages) {
+        ccstd::string{}.swap(stage.source);
+    }
+}
+
 void Shader::destroy() {
     doDestroy();
 

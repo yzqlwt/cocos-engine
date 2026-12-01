@@ -65,10 +65,7 @@ void GLES3Shader::doInit(const ShaderInfo & /*info*/) {
         GLES3GPUShaderStage gpuShaderStage = {stage.stage, stage.source};
         _gpuShader->gpuStages.emplace_back(std::move(gpuShaderStage));
     }
-    for (auto &stage : _stages) {
-        stage.source.clear();
-        stage.source.shrink_to_fit();
-    }
+    releaseStageSources();
 }
 
 void GLES3Shader::doDestroy() {

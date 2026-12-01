@@ -1585,6 +1585,9 @@ gfx::Shader *materializeProgramVariant(ProgramLibrary &library, gfx::Device *dev
     info.shaderInfo.hash = getShaderHash(programInfo.hash, prefix);
 
     variant.program.shader = device->createShader(info.shaderInfo);
+    for (auto &stage : info.shaderInfo.stages) {
+        ccstd::string{}.swap(stage.source);
+    }
     variant.defines = MacroRecord{};
     ccstd::vector<gfx::Attribute>().swap(variant.attributes);
     return variant.getShader();
