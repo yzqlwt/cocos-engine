@@ -94,6 +94,13 @@ bool PassInstance::tryCompile(const ccstd::optional<MacroRecord> &defineOverride
     return ret;
 }
 
+void PassInstance::recompileShaders(const MacroRecord &overrides) {
+    if (overrideMacros(_defines, overrides)) {
+        prepareForRendering();
+        onStateChange();
+    }
+}
+
 void PassInstance::beginChangeStatesSilently() {
     _dontNotify = true;
 }
