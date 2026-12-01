@@ -36,6 +36,9 @@
 #include "scene/Define.h"
 
 namespace cc {
+namespace render {
+class ProgramProxy;
+} // namespace render
 namespace scene {
 class Pass;
 struct InstancedAttributeBlock {
@@ -49,7 +52,7 @@ using SharedPassArray = std::shared_ptr<ccstd::vector<IntrusivePtr<Pass>>>;
 class SubModel : public RefCounted {
 public:
     SubModel();
-    ~SubModel() override = default;
+    ~SubModel() override;
 
     void update();
 
@@ -59,7 +62,7 @@ public:
     void setWorldBoundDescriptorSet(gfx::DescriptorSet *descriptorSet) { _worldBoundDescriptorSet = descriptorSet; }
     void setDescriptorSet(gfx::DescriptorSet *descriptorSet) { _descriptorSet = descriptorSet; }
     void setInputAssembler(gfx::InputAssembler *ia) { _inputAssembler = ia; }
-    void setShaders(const ccstd::vector<IntrusivePtr<gfx::Shader>> &shaders) { _shaders = shaders; }
+    void setShaders(const ccstd::vector<IntrusivePtr<gfx::Shader>> &shaders);
     void setPasses(const SharedPassArray &passes);
     void setPriority(pipeline::RenderPriority priority) { _priority = priority; }
     void setOwner(Model *model) { _owner = model; }
@@ -71,7 +74,7 @@ public:
     gfx::DescriptorSet *getDescriptorSet() const { return _descriptorSet; }
     gfx::DescriptorSet *getWorldBoundDescriptorSet() const { return _worldBoundDescriptorSet; }
     gfx::InputAssembler *getInputAssembler() const { return _inputAssembler; }
-    const ccstd::vector<IntrusivePtr<gfx::Shader>> &getShaders() const { return _shaders; }
+    const ccstd::vector<IntrusivePtr<gfx::Shader>> &getShaders() const;
     const SharedPassArray &getPasses() const { return _passes; }
     const ccstd::vector<IMacroPatch> &getPatches() const { return _patches; }
     pipeline::RenderPriority getPriority() const { return _priority; }
@@ -115,13 +118,18 @@ protected:
     MacroRecord _globalPatches;
 
     ccstd::vector<IMacroPatch> _patches;
-    ccstd::vector<IntrusivePtr<gfx::Shader>> _shaders;
+    mutable ccstd::vector<IntrusivePtr<gfx::Shader>> _shaders;
+    ccstd::vector<IntrusivePtr<render::ProgramProxy>> _programVariants;
 
     SharedPassArray _passes;
 
     int32_t _reflectionProbeType{0};
 
 private:
+    friend class Model;
+    ccstd::vector<gfx::Attribute> collectShaderAttributes() const;
+    void refreshNativeInstancedAttributes();
+
     static int32_t generateId() {
         static int32_t generator = 0;
         return generator++;

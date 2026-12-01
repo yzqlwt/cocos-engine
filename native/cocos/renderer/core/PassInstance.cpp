@@ -66,7 +66,7 @@ PassInstance::PassInstance(scene::Pass *parent, MaterialInstance *owner)
         }
     }
 
-    Super::tryCompile();
+    prepareForRendering();
 }
 
 PassInstance::~PassInstance() = default;

@@ -32,6 +32,12 @@ namespace render {
 ProgramLibrary* getProgramLibrary();
 RenderingModule* getRenderingModule();
 
+// These helpers operate on NativeProgramLibrary and its prepared entries.
+ProgramProxy *prepareProgramVariant(ProgramLibrary &library, uint32_t phaseID,
+                                    const ccstd::string &name, MacroRecord defines);
+const ccstd::vector<gfx::Attribute> &getProgramVariantAttributes(const ProgramProxy &program);
+gfx::Shader *materializeProgramVariant(ProgramLibrary &library, gfx::Device *device, ProgramProxy &program);
+
 } // namespace render
 
 } // namespace cc
