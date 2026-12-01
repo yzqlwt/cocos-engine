@@ -1118,11 +1118,25 @@ bool cmdFuncGLES3CreateProgramByBinary(GLES3Device *device, GLES3GPUShader *gpuS
     ccstd::hash_combine(hash, pipelineLayout->hash);
 
     auto *item = pipelineCache->fetchBinary(gpuShader->name, hash);
-    if (item != nullptr) {
-        GL_CHECK(gpuShader->glProgram = glCreateProgram());
-        GL_CHECK(glProgramBinary(gpuShader->glProgram, item->format, item->data.data(), item->data.size()));
+    if (item == nullptr) {
+        return false;
+    }
+
+    GL_CHECK(gpuShader->glProgram = glCreateProgram());
+    if (!gpuShader->glProgram) {
+        return false;
+    }
+    // A driver may reject an old binary. Handle that error here so Debug can fall back to source.
+    glProgramBinary(gpuShader->glProgram, item->format, item->data.data(), item->data.size());
+    GLint status = GL_FALSE;
+    if (glGetError() == GL_NO_ERROR) {
+        GL_CHECK(glGetProgramiv(gpuShader->glProgram, GL_LINK_STATUS, &status));
+    }
+    if (status == GL_TRUE) {
         return true;
     }
+    GL_CHECK(glDeleteProgram(gpuShader->glProgram));
+    gpuShader->glProgram = 0;
     return false;
 }
 
@@ -1220,6 +1234,9 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
     if (cache != nullptr && gpuShader->hash != INVALID_SHADER_HASH) {
         GLint binaryLength = 0;
         GL_CHECK(glGetProgramiv(gpuShader->glProgram, GL_PROGRAM_BINARY_LENGTH, &binaryLength));
+        if (binaryLength <= 0) {
+            return true;
+        }
         GLsizei length = 0;
         IntrusivePtr<GLES3GPUProgramBinary> binary = ccnew GLES3GPUProgramBinary();
         binary->name = gpuShader->name;
@@ -1227,7 +1244,10 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
         ccstd::hash_combine(binary->hash, pipelineLayout->hash);
         binary->data.resize(binaryLength);
         GL_CHECK(glGetProgramBinary(gpuShader->glProgram, binaryLength, &length, &binary->format, binary->data.data()));
-        cache->addBinary(binary);
+        if (length > 0) {
+            binary->data.resize(length);
+            cache->addBinary(binary);
+        }
     }
     return true;
 }
