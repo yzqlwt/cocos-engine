@@ -74,6 +74,9 @@ protected:
     void onStateChange();
 
 private:
+    friend class MaterialInstance;
+    void recompileShaders(const MacroRecord &overrides);
+
     IntrusivePtr<scene::Pass> _parent;
     // Weak reference.
     MaterialInstance *_owner{nullptr};

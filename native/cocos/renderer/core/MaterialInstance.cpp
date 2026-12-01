@@ -43,13 +43,10 @@ void MaterialInstance::recompileShaders(const MacroRecord &overrides, index_t pa
 
     if (passIdx == CC_INVALID_INDEX) {
         for (const auto &pass : passes) {
-            pass->tryCompile(overrides);
+            static_cast<PassInstance *>(pass.get())->recompileShaders(overrides);
         }
-    } else {
-        if (passIdx < passes.size()) {
-            auto *pass = passes[passIdx].get();
-            pass->tryCompile(overrides);
-        }
+    } else if (passIdx < passes.size()) {
+        static_cast<PassInstance *>(passes[passIdx].get())->recompileShaders(overrides);
     }
 }
 
