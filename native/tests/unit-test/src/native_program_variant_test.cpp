@@ -52,8 +52,8 @@ TEST(NativeProgramLibraryTest, PreparesAttributesAndDeduplicatesWithoutCreatingS
     info.attributes.emplace_back(gfx::Attribute{"a_default", gfx::Format::RGBA32F, false, 0, false, 1});
     phase.programInfos.emplace("test", std::move(info));
 
-    auto *base = prepareProgramVariant(library, 0, "test", {});
     auto *explicitDefault = prepareProgramVariant(library, 0, "test", {{"CC_INSTANCED_TEST", false}});
+    auto *base = prepareProgramVariant(library, 0, "test", {});
     auto *instanced = prepareProgramVariant(library, 0, "test", {{"CC_INSTANCED_TEST", true}});
 
     ASSERT_NE(base, nullptr);

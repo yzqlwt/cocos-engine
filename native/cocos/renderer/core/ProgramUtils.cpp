@@ -183,13 +183,27 @@ ccstd::string mapDefine(const IDefineInfo &info, const ccstd::optional<MacroReco
     return "-1"; // should neven happen
 }
 
-bool dependencyCheck(const ccstd::vector<ccstd::string> &dependencies, const MacroRecord &defines) {
+bool dependencyCheck(const IProgramInfo &tmpl, const ccstd::vector<ccstd::string> &dependencies, const MacroRecord &defines) {
     for (const auto &d : dependencies) { // NOLINT(readability-use-anyofallof)
-        if (d[0] == '!') {               // negative dependency
-            if (defines.find(d.substr(1)) != defines.end()) {
-                return false;
+        const bool negated = d[0] == '!';
+        const auto name = negated ? d.substr(1) : d;
+        const auto it = defines.find(name);
+        bool enabled = false;
+        if (it != defines.end()) {
+            enabled = macroRecordAsBool(it->second);
+        } else {
+            const auto def = std::find_if(tmpl.defines.begin(), tmpl.defines.end(), [&name](const auto &entry) {
+                return entry.name == name;
+            });
+            if (def != tmpl.defines.end()) {
+                if (def->type == "number") {
+                    enabled = def->range.value()[0] != 0;
+                } else if (def->type == "string") {
+                    enabled = def->options.value()[0] == "true";
+                }
             }
-        } else if (defines.count(d) == 0 ? true : !macroRecordAsBool(defines.at(d))) {
+        }
+        if (enabled == negated) {
             return false;
         }
     }
@@ -203,7 +217,7 @@ ccstd::vector<gfx::Attribute> getActiveAttributesImpl(
     ccstd::vector<gfx::Attribute> out{};
     const auto &attributes = tmpl.attributes;
     for (auto i = 0; i < attributes.size(); i++) {
-        if (!dependencyCheck(attributes[i].defines, defines)) {
+        if (!dependencyCheck(tmpl, attributes[i].defines, defines)) {
             continue;
         }
         out.emplace_back(gfxAttributes[i]);
