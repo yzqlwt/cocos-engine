@@ -71,3 +71,43 @@ TEST(NativeProgramLibraryTest, PreparesAttributesAndDeduplicatesWithoutCreatingS
     EXPECT_EQ(base->getShader(), nullptr);
     EXPECT_EQ(instanced->getShader(), nullptr);
 }
+
+TEST(NativeProgramLibraryTest, KeysMatchShaderMacrosInPackedAndWidePrograms) {
+    using namespace cc;
+    using namespace cc::render;
+
+    IProgramInfo info;
+    info.hash = 1;
+    auto &flag = info.defines.emplace_back();
+    flag.name = "FLAG";
+    flag.type = "boolean";
+    auto &number = info.defines.emplace_back();
+    number.name = "NUMBER";
+    number.type = "number";
+    number.range = {{0, 1}};
+    auto &later = info.defines.emplace_back();
+    later.name = "LATER";
+    later.type = "boolean";
+    populateMacros(info);
+    ASSERT_FALSE(info.uber);
+
+    const auto disabled = getVariantKey(info, {{"FLAG", false}});
+    const auto enabled = getVariantKey(info, {{"FLAG", true}});
+    EXPECT_NE(disabled, enabled);
+    for (const ccstd::string text : {"0", "", "false"}) {
+        EXPECT_EQ(getVariantKey(info, {{"FLAG", text}}), disabled);
+    }
+    EXPECT_EQ(getVariantKey(info, {{"FLAG", ccstd::string{"true"}}}), enabled);
+    EXPECT_NE(getVariantKey(info, {{"NUMBER", 2}}), getVariantKey(info, {{"LATER", true}}));
+
+    info.defines[1].range = {{0, 1023}};
+    auto &tail = info.defines.emplace_back();
+    tail.name = "TAIL";
+    tail.type = "number";
+    tail.range = {{0, 1048575}};
+    populateMacros(info);
+    ASSERT_TRUE(info.uber);
+    EXPECT_NE(getVariantKey(info, {{"NUMBER", 10}}), getVariantKey(info, {{"LATER", false}}));
+    EXPECT_NE(getVariantKey(info, {{"NUMBER", 11}}), getVariantKey(info, {{"LATER", true}}));
+    EXPECT_EQ(getVariantKey(info, {}), getVariantKey(info, {{"NUMBER", 0}, {"LATER", false}}));
+}

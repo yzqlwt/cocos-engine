@@ -45,7 +45,7 @@ class PipelineRuntime;
 } // namespace render
 
 struct IDefineRecord : public IDefineInfo {
-    std::function<int32_t(const MacroValue &)> map{nullptr};
+    std::function<int64_t(const MacroValue &)> map{nullptr};
     int32_t offset{0};
 };
 struct IMacroInfo {

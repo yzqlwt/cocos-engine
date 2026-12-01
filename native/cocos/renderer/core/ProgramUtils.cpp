@@ -29,9 +29,11 @@ namespace render {
 
 namespace {
 
-int32_t getBitCount(int32_t cnt) {
-    return std::ceil(std::log2(std::max(cnt, 2))); // std::max checks number types
+int32_t getBitCount(int64_t cnt) {
+    return std::ceil(std::log2(std::max<int64_t>(cnt, 2)));
 }
+
+ccstd::string mapDefine(const IDefineInfo &info, const ccstd::optional<MacroRecord::mapped_type> &def);
 
 template <class ShaderInfoT>
 ccstd::unordered_map<ccstd::string, uint32_t> genHandlesImpl(const ShaderInfoT &tmpl) {
@@ -65,43 +67,35 @@ void populateMacros(IProgramInfo &tmpl) {
     for (auto &def : tmpl.defines) {
         int32_t cnt = 1;
         if (def.type == "number") {
-            auto &range = def.range.value();
-            cnt = getBitCount(range[1] - range[0] + 1); // inclusive on both ends
-            def.map = [=](const MacroValue &value) -> int32_t {
-                if (ccstd::holds_alternative<int32_t>(value)) {
-                    return ccstd::get<int32_t>(value) - range[0];
+            const auto &range = def.range.value();
+            const int64_t min = range[0];
+            const int64_t max = range[1];
+            cnt = getBitCount(max - min + 1);
+            def.map = [min, max](const MacroValue &value) -> int64_t {
+                int64_t number;
+                if (const auto *integer = ccstd::get_if<int32_t>(&value)) {
+                    number = *integer;
+                } else if (const auto *boolean = ccstd::get_if<bool>(&value)) {
+                    number = *boolean;
+                } else {
+                    return -1;
                 }
-                if (ccstd::holds_alternative<bool>(value)) {
-                    return (ccstd::get<bool>(value) ? 1 : 0) - range[0];
-                }
-                CC_ABORT(); // We only support macro with int32_t type now.
-                return 0;
+                return number >= min && number <= max ? number - min : -1;
             };
         } else if (def.type == "string") {
             cnt = getBitCount(static_cast<int32_t>(def.options.value().size()));
-            def.map = [=](const MacroValue &value) -> int32_t {
-                const auto *pValue = ccstd::get_if<ccstd::string>(&value);
-                if (pValue != nullptr) {
-                    auto idx = static_cast<int32_t>(std::find(def.options.value().begin(), def.options.value().end(), *pValue) - def.options.value().begin());
-                    return std::max(0, idx);
+            def.map = [options = def.options.value()](const MacroValue &value) -> int64_t {
+                if (const auto *text = ccstd::get_if<ccstd::string>(&value)) {
+                    const auto iter = std::find(options.begin(), options.end(), *text);
+                    if (iter != options.end()) {
+                        return iter - options.begin();
+                    }
                 }
-                return 0;
+                return -1;
             };
         } else if (def.type == "boolean") {
             def.map = [](const MacroValue &value) -> int32_t {
-                const auto *pBool = ccstd::get_if<bool>(&value);
-                if (pBool != nullptr) {
-                    return *pBool ? 1 : 0;
-                }
-                const auto *pInt = ccstd::get_if<int32_t>(&value);
-                if (pInt != nullptr) {
-                    return *pInt ? 1 : 0;
-                }
-                const auto *pString = ccstd::get_if<ccstd::string>(&value);
-                if (pString != nullptr) {
-                    return *pString != "0" || !(*pString).empty() ? 1 : 0;
-                }
-                return 0;
+                return macroRecordAsBool(value) ? 1 : 0;
             };
         }
         def.offset = offset;
@@ -131,36 +125,46 @@ ccstd::unordered_map<ccstd::string, uint32_t> genHandles(const gfx::ShaderInfo &
 
 ccstd::string getVariantKey(const IProgramInfo &tmpl, const MacroRecord &defines) {
     const auto &tmplDefs = tmpl.defines;
-    if (tmpl.uber) {
-        std::stringstream key;
+    if (!tmpl.uber) {
+        uint32_t key = 0;
+        bool fits = true;
         for (const auto &tmplDef : tmplDefs) {
             auto itDef = defines.find(tmplDef.name);
             if (itDef == defines.end() || !tmplDef.map) {
                 continue;
             }
-            const auto &value = itDef->second;
-            auto mapped = tmplDef.map(value);
-            auto offset = tmplDef.offset;
-            key << offset << mapped << "|";
+            const auto mapped = tmplDef.map(itDef->second);
+            if (mapped < 0) {
+                fits = false;
+                break;
+            }
+            key |= static_cast<uint32_t>(mapped) << tmplDef.offset;
         }
-        ccstd::string ret{key.str() + std::to_string(tmpl.hash)};
-        return ret;
+        if (fits) {
+            std::stringstream packed;
+            packed << std::hex << key << '|' << std::to_string(tmpl.hash);
+            return packed.str();
+        }
     }
-    uint32_t key = 0;
-    std::stringstream ss;
+
+    std::stringstream key;
+    key << "u|";
     for (const auto &tmplDef : tmplDefs) {
-        auto itDef = defines.find(tmplDef.name);
+        const auto itDef = defines.find(tmplDef.name);
         if (itDef == defines.end() || !tmplDef.map) {
             continue;
         }
         const auto &value = itDef->second;
-        auto mapped = tmplDef.map(value);
-        auto offset = tmplDef.offset;
-        key |= (mapped << offset);
+        const auto mapped = tmplDef.map(value);
+        if (mapped > 0) {
+            key << tmplDef.offset << ':' << mapped << '|';
+        } else if (mapped < 0) {
+            const auto text = mapDefine(tmplDef, value);
+            key << tmplDef.offset << ':' << text.size() << '=' << text << macroRecordAsBool(value) << '|';
+        }
     }
-    ss << std::hex << key << "|" << std::to_string(tmpl.hash);
-    ccstd::string ret{ss.str()};
-    return ret;
+    key << std::to_string(tmpl.hash);
+    return key.str();
 }
 
 namespace {
@@ -215,7 +219,7 @@ ccstd::vector<IMacroInfo> prepareDefines(const MacroRecord &records, const ccstd
         const auto &name = tmp.name;
         auto it = records.find(name);
         auto value = mapDefine(tmp, it == records.end() ? ccstd::nullopt : ccstd::optional<MacroValue>(it->second));
-        bool isDefault = it == records.end() || (ccstd::holds_alternative<ccstd::string>(it->second) && ccstd::get<ccstd::string>(it->second) == "0");
+        const bool isDefault = it == records.end() || value == mapDefine(tmp, ccstd::nullopt);
         macros.emplace_back();
         auto &info = macros.back();
         info.name = name;
