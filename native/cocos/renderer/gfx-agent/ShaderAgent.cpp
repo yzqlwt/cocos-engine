@@ -54,6 +54,7 @@ void ShaderAgent::doInit(const ShaderInfo &info) {
         {
             actor->initialize(info);
         });
+    releaseStageSources();
 }
 
 void ShaderAgent::doDestroy() {

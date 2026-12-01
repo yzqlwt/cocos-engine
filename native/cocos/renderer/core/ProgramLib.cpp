@@ -490,6 +490,9 @@ gfx::Shader *ProgramLib::getGFXShader(gfx::Device *device, const ccstd::string &
     tmplInfo.shaderInfo.name = render::getShaderInstanceName(name, macroArray);
     tmplInfo.shaderInfo.hash = tmpl.hash;
     auto *shader = device->createShader(tmplInfo.shaderInfo);
+    for (auto &stage : tmplInfo.shaderInfo.stages) {
+        ccstd::string{}.swap(stage.source);
+    }
     _cache[key] = shader;
     //    CC_LOG_DEBUG("ProgramLib::_cache[%s]=%p, defines: %d", key.c_str(), shader, defines.size());
     return shader;

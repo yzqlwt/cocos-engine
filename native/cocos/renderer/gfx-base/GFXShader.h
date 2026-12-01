@@ -52,6 +52,7 @@ public:
 protected:
     virtual void doInit(const ShaderInfo &info) = 0;
     virtual void doDestroy() = 0;
+    void releaseStageSources();
 
     ccstd::string _name;
     ShaderStageList _stages;

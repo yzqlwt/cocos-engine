@@ -48,6 +48,7 @@ void ShaderValidator::doInit(const ShaderInfo &info) {
     /////////// execute ///////////
 
     _actor->initialize(info);
+    releaseStageSources();
 }
 
 void ShaderValidator::doDestroy() {
