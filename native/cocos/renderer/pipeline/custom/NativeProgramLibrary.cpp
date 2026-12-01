@@ -35,6 +35,7 @@
 #include "LayoutGraphUtils.h"
 #include "NativePipelineTypes.h"
 #include "ProgramLib.h"
+#include "RenderingModule.h"
 #include "base/Ptr.h"
 #include "cocos/base/Log.h"
 #include "cocos/core/assets/EffectAsset.h"
@@ -1334,6 +1335,18 @@ void NativeProgramLibrary::precompileEffect(gfx::Device *device, EffectAsset *ef
     // noop
 }
 
+namespace {
+
+void applyPipelineMacros(const NativeProgramLibrary &library, MacroRecord &defines) {
+    if (library.pipeline) {
+        for (const auto &entry : library.pipeline->getMacros()) {
+            defines[entry.first] = entry.second;
+        }
+    }
+}
+
+} // namespace
+
 ccstd::string NativeProgramLibrary::getKey(
     uint32_t phaseID, const ccstd::string &programName,
     const MacroRecord &defines) const {
@@ -1349,7 +1362,9 @@ ccstd::string NativeProgramLibrary::getKey(
         return "";
     }
     const auto &info = iter2->second;
-    return getVariantKey(info.programInfo, defines);
+    auto effectiveDefines = defines;
+    applyPipelineMacros(*this, effectiveDefines);
+    return getVariantKey(info.programInfo, effectiveDefines);
 }
 
 IntrusivePtr<gfx::PipelineLayout> NativeProgramLibrary::getPipelineLayout(
@@ -1447,47 +1462,95 @@ const gfx::ShaderInfo &NativeProgramLibrary::getShaderInfo(
     throw std::invalid_argument("program not found");
 }
 
-ProgramProxy *NativeProgramLibrary::getProgramVariant(
-    gfx::Device *device, uint32_t phaseID, const ccstd::string &name,
-    MacroRecord &defines, const ccstd::pmr::string *key0) {
-    if (pipeline) {
-        for (const auto &it : pipeline->getMacros()) {
-            defines[it.first] = it.second;
-        }
+namespace {
+
+class PreparedProgramVariant final : public ProgramProxy {
+public:
+    PreparedProgramVariant(uint32_t phaseID, const ccstd::string &name, const MacroRecord &defines,
+                           ccstd::vector<gfx::Attribute> attributes)
+    : attributes(std::move(attributes)), defines(defines), name(name), phaseID(phaseID) {}
+
+    const ccstd::string &getName() const noexcept override {
+        return program.shader ? program.getName() : name;
     }
 
-    auto iter = phases.find(phaseID);
-    if (iter == phases.end()) {
+    gfx::Shader *getShader() const noexcept override { return program.getShader(); }
+
+    NativeProgramProxy program;
+    ccstd::vector<gfx::Attribute> attributes;
+    MacroRecord defines;
+    ccstd::string name;
+    uint32_t phaseID;
+};
+
+PreparedProgramVariant *prepareVariant(NativeProgramLibrary &library, uint32_t phaseID,
+                                       const ccstd::string &name, const MacroRecord &defines,
+                                       const ccstd::pmr::string *requestedKey) {
+    auto phaseIter = library.phases.find(phaseID);
+    if (phaseIter == library.phases.end()) {
         CC_LOG_ERROR("phase not found");
         return nullptr;
     }
-    auto &phase = iter->second;
-    auto iter2 = phase.programInfos.find(std::string_view{name});
-    if (iter2 == phase.programInfos.end()) {
+    auto &phase = phaseIter->second;
+    auto programIter = phase.programInfos.find(std::string_view{name});
+    if (programIter == phase.programInfos.end()) {
         CC_LOG_ERROR("program not found");
         return nullptr;
     }
-    auto &info = iter2->second;
+    const auto &info = programIter->second;
 
-    const auto &programInfo = info.programInfo;
-
+    ccstd::string generatedKey;
     std::string_view key;
-    ccstd::string key1;
-
-    if (key0 == nullptr) {
-        key1 = getVariantKey(programInfo, defines);
-        key = key1;
+    if (requestedKey) {
+        key = *requestedKey;
     } else {
-        key = *key0;
+        generatedKey = getVariantKey(info.programInfo, defines);
+        key = generatedKey;
     }
 
-    auto iter3 = phase.programProxies.find(key);
-    if (iter3 != phase.programProxies.end()) {
-        return iter3->second.get();
+    auto cached = phase.programProxies.find(key);
+    if (cached != phase.programProxies.end()) {
+        return static_cast<PreparedProgramVariant *>(cached->second.get());
     }
 
+    auto *variant = new PreparedProgramVariant(
+        phaseID, name, defines, getActiveAttributes(info.programInfo, info.attributes, defines));
+    auto result = phase.programProxies.emplace(key, IntrusivePtr<ProgramProxy>(variant));
+    CC_ENSURES(result.second);
+    return variant;
+}
+
+} // namespace
+
+ProgramProxy *prepareProgramVariant(ProgramLibrary &library, uint32_t phaseID,
+                                    const ccstd::string &name, MacroRecord defines) {
+    auto &nativeLibrary = static_cast<NativeProgramLibrary &>(library);
+    applyPipelineMacros(nativeLibrary, defines);
+    return prepareVariant(nativeLibrary, phaseID, name, defines, nullptr);
+}
+
+const ccstd::vector<gfx::Attribute> &getProgramVariantAttributes(const ProgramProxy &program) {
+    const auto &variant = static_cast<const PreparedProgramVariant &>(program);
+    if (const auto *shader = variant.getShader()) {
+        return shader->getAttributes();
+    }
+    return variant.attributes;
+}
+
+gfx::Shader *materializeProgramVariant(ProgramLibrary &library, gfx::Device *device, ProgramProxy &program) {
+    auto &variant = static_cast<PreparedProgramVariant &>(program);
+    if (auto *shader = variant.getShader()) {
+        return shader;
+    }
+
+    auto &nativeLibrary = static_cast<NativeProgramLibrary &>(library);
+    auto &phase = nativeLibrary.phases.at(variant.phaseID);
+    auto iter = phase.programInfos.find(std::string_view{variant.name});
+    CC_EXPECTS(iter != phase.programInfos.end());
+    auto &info = iter->second;
+    const auto &programInfo = info.programInfo;
     // prepare defines
-    ccstd::vector<IMacroInfo> macroArray = render::prepareDefines(defines, programInfo.defines);
+    ccstd::vector<IMacroInfo> macroArray = render::prepareDefines(variant.defines, programInfo.defines);
     std::stringstream ss;
     ss << std::endl;
     for (const auto &m : macroArray) {
@@ -1495,7 +1558,7 @@ ProgramProxy *NativeProgramLibrary::getProgramVariant(
     }
 
     std::string prefix;
-    prefix += layoutGraph.constantMacros;
+    prefix += nativeLibrary.layoutGraph.constantMacros;
     prefix += programInfo.constantMacros + ss.str();
 
     const IShaderSource *src = &programInfo.glsl3;
@@ -1517,26 +1580,35 @@ ProgramProxy *NativeProgramLibrary::getProgramVariant(
         info.shaderInfo.stages[1].source = prefix + src->frag;
     }
 
-    // strip out the active attributes only, instancing depend on this
-    info.shaderInfo.attributes = getActiveAttributes(programInfo, info.attributes, defines);
-
-    info.shaderInfo.name = getShaderInstanceName(name, macroArray);
+    info.shaderInfo.attributes = variant.attributes;
+    info.shaderInfo.name = getShaderInstanceName(variant.name, macroArray);
     info.shaderInfo.hash = getShaderHash(programInfo.hash, prefix);
 
-    IntrusivePtr<gfx::Shader> shader = device->createShader(info.shaderInfo);
-    auto res = phase.programProxies.emplace(
-        key,
-        IntrusivePtr<ProgramProxy>(new NativeProgramProxy(std::move(shader))));
-    CC_ENSURES(res.second);
+    variant.program.shader = device->createShader(info.shaderInfo);
+    variant.defines = MacroRecord{};
+    ccstd::vector<gfx::Attribute>().swap(variant.attributes);
+    return variant.getShader();
+}
 
-    return res.first->second.get();
+ProgramProxy *NativeProgramLibrary::getProgramVariant(
+    gfx::Device *device, uint32_t phaseID, const ccstd::string &name,
+    MacroRecord &defines, const ccstd::pmr::string *key) {
+    applyPipelineMacros(*this, defines);
+    auto *variant = prepareVariant(*this, phaseID, name, defines, key);
+    if (variant) {
+        materializeProgramVariant(*this, device, *variant);
+    }
+    return variant;
 }
 
 gfx::PipelineState *NativeProgramLibrary::getComputePipelineState(
     gfx::Device *device, uint32_t phaseID, const ccstd::string &name,
     MacroRecord &defines, const ccstd::pmr::string *key) {
     auto *program = getProgramVariant(device, phaseID, name, defines, key);
-    auto *native = static_cast<NativeProgramProxy *>(program);
+    if (!program) {
+        return nullptr;
+    }
+    auto *native = &static_cast<PreparedProgramVariant *>(program)->program;
     CC_EXPECTS(native->shader->getStages().size() == 1);
     CC_EXPECTS(native->shader->getStages().at(0).stage == gfx::ShaderStageFlagBit::COMPUTE);
 
