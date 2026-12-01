@@ -23,6 +23,7 @@
 ****************************************************************************/
 
 #include "scene/Pass.h"
+#include <utility>
 #include "base/std/hash/hash.h"
 #include "cocos/bindings/jswrapper/SeApi.h"
 #include "cocos/renderer/pipeline/custom/RenderingModule.h"
@@ -169,7 +170,7 @@ void Pass::initialize(const IPassInfoFull &info) {
     doInit(info);
     resetUBOs();
     resetTextures();
-    tryCompile();
+    prepareForRendering();
 }
 
 uint32_t Pass::getHandle(const ccstd::string &name, uint32_t offset /* = 0 */, gfx::Type targetType /* = gfx::Type::UNKNOWN */) const {
@@ -320,6 +321,7 @@ void Pass::destroy() {
     // Its type is IntrusivePtr<gfx::DescriptorSet>, so just set it to nullptr,
     // and let its destructor to destroy it.
     _descriptorSet = nullptr;
+    _programVariant.reset();
 }
 
 void Pass::resetUniform(const ccstd::string &name) {
@@ -441,33 +443,89 @@ void Pass::resetTextures() {
     }
 }
 
-bool Pass::tryCompile() {
-    if (_root->getPipeline() == nullptr) {
+bool Pass::prepareForRendering() {
+    auto *programLib = render::getProgramLibrary();
+    if (!programLib) {
+        return tryCompile();
+    }
+
+    _programVariant.reset();
+    if (!_root->getPipeline()) {
         return false;
     }
 
     syncBatchingScheme();
-    auto *programLib = render::getProgramLibrary();
-    if (programLib) {
-        auto *shaderProxy = programLib->getProgramVariant(_device, _phaseID, _programName, _defines);
-        if (!shaderProxy) {
-            CC_LOG_WARNING("create shader %s failed", _programName.c_str());
-            return false;
-        }
-        _shader = shaderProxy->getShader();
-        _pipelineLayout = programLib->getPipelineLayout(_device, _phaseID, _programName);
-    } else {
-        auto *shader = ProgramLib::getInstance()->getGFXShader(_device, _programName, _defines, _root->getPipeline());
-        if (!shader) {
-            CC_LOG_WARNING("create shader %s failed", _programName.c_str());
-            return false;
-        }
-        _shader = shader;
-        _pipelineLayout = ProgramLib::getInstance()->getTemplateInfo(_programName)->pipelineLayout;
+    _programVariant = render::prepareProgramVariant(*programLib, _phaseID, _programName, _defines);
+    if (!_programVariant) {
+        CC_LOG_WARNING("prepare shader %s failed", _programName.c_str());
+        return false;
     }
-
+    _pipelineLayout = programLib->getPipelineLayout(_device, _phaseID, _programName);
     _hash = Pass::getPassHash(this);
     return true;
+}
+
+bool Pass::tryCompile() {
+    if (auto *programLib = render::getProgramLibrary()) {
+        return prepareForRendering() &&
+               render::materializeProgramVariant(*programLib, _device, *_programVariant);
+    }
+
+    if (!_root->getPipeline()) {
+        return false;
+    }
+    syncBatchingScheme();
+    auto *programLib = ProgramLib::getInstance();
+    auto *shader = programLib->getGFXShader(_device, _programName, _defines, _root->getPipeline());
+    if (!shader) {
+        CC_LOG_WARNING("create shader %s failed", _programName.c_str());
+        return false;
+    }
+    _shader = shader;
+    _pipelineLayout = programLib->getTemplateInfo(_programName)->pipelineLayout;
+    _hash = Pass::getPassHash(this);
+    return true;
+}
+
+namespace {
+
+bool validateMacroPatches(const ccstd::vector<IMacroPatch> &patches) {
+#if CC_EDITOR
+    for (const auto &patch : patches) {
+        std::size_t pos = patch.name.find_first_of("CC_");
+        if (pos != 0) { // not startsWith CC_
+            CC_LOG_WARNING("cannot patch non-builtin macros");
+            return false;
+        }
+    }
+#else
+    (void)patches;
+#endif
+    return true;
+}
+
+} // namespace
+
+render::ProgramProxy *Pass::prepareShaderVariant(const ccstd::vector<IMacroPatch> &patches) {
+    if (!_programVariant && !prepareForRendering()) {
+        CC_LOG_WARNING("pass resources incomplete");
+        return nullptr;
+    }
+    if (patches.empty()) {
+        return _programVariant;
+    }
+    if (!validateMacroPatches(patches)) {
+        return nullptr;
+    }
+
+    auto defines = _defines;
+    for (const auto &patch : patches) {
+        defines[patch.name] = patch.value;
+    }
+    if (isBlend()) {
+        defines["CC_IS_TRANSPARENCY_PASS"] = MacroValue(true);
+    }
+    return render::prepareProgramVariant(*render::getProgramLibrary(), _phaseID, _programName, std::move(defines));
 }
 
 gfx::Shader *Pass::getShaderVariant() {
@@ -475,49 +533,31 @@ gfx::Shader *Pass::getShaderVariant() {
 }
 
 gfx::Shader *Pass::getShaderVariant(const ccstd::vector<IMacroPatch> &patches) {
+    if (auto *programLib = render::getProgramLibrary()) {
+        auto *variant = prepareShaderVariant(patches);
+        return variant ? render::materializeProgramVariant(*programLib, _device, *variant) : nullptr;
+    }
+
     if (!_shader && !tryCompile()) {
         CC_LOG_WARNING("pass resources incomplete");
         return nullptr;
     }
-
     if (patches.empty()) {
         return _shader;
     }
-#if CC_EDITOR
-    for (const auto &patch : patches) {
-        std::size_t pos = patch.name.find_first_of("CC_");
-        if (pos != 0) { // not startsWith CC_
-            CC_LOG_WARNING("cannot patch non-builtin macros");
-            return nullptr;
-        }
+    if (!validateMacroPatches(patches)) {
+        return nullptr;
     }
-#endif
 
-    auto *pipeline = _root->getPipeline();
     for (const auto &patch : patches) {
         _defines[patch.name] = patch.value;
     }
-
     if (isBlend()) {
         _defines["CC_IS_TRANSPARENCY_PASS"] = MacroValue(true);
     }
-
-    gfx::Shader *shader = nullptr;
-    auto *programLib = render::getProgramLibrary();
-    if (programLib) {
-        const auto *program = programLib->getProgramVariant(_device, _phaseID, _programName, _defines);
-        if (program) {
-            shader = program->getShader();
-        }
-    } else {
-        shader = ProgramLib::getInstance()->getGFXShader(_device, _programName, _defines, pipeline);
-    }
-
+    auto *shader = ProgramLib::getInstance()->getGFXShader(_device, _programName, _defines, _root->getPipeline());
     for (const auto &patch : patches) {
-        auto iter = _defines.find(patch.name);
-        if (iter != _defines.end()) {
-            _defines.erase(iter);
-        }
+        _defines.erase(patch.name);
     }
     return shader;
 }
@@ -844,6 +884,10 @@ void Pass::syncBatchingScheme() {
 }
 
 void Pass::initPassFromTarget(Pass *target, const gfx::DepthStencilState &dss, ccstd::hash_t hashFactor) {
+    const bool useNativeProgramLibrary = render::getProgramLibrary() != nullptr;
+    if (useNativeProgramLibrary && !target->_programVariant) {
+        target->prepareForRendering();
+    }
     _priority = target->_priority;
     _stage = target->_stage;
     _phase = target->_phase;
@@ -869,9 +913,9 @@ void Pass::initPassFromTarget(Pass *target, const gfx::DepthStencilState &dss, c
 
     _shader = target->_shader;
 
-    auto *programLib = render::getProgramLibrary();
-    if (programLib) {
-        _pipelineLayout = programLib->getPipelineLayout(_device, _phaseID, _programName);
+    _programVariant = target->_programVariant;
+    if (useNativeProgramLibrary) {
+        _pipelineLayout = target->_pipelineLayout;
     } else {
         _pipelineLayout = ProgramLib::getInstance()->getTemplateInfo(_programName)->pipelineLayout;
     }

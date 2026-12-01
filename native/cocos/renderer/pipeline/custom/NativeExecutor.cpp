@@ -821,11 +821,9 @@ struct RenderGraphVisitor : boost::dfs_visitor<> {
         CC_EXPECTS(dispatch.material->getPasses());
         // get pass
         auto& pass = *dispatch.material->getPasses()->at(static_cast<size_t>(dispatch.passID));
-        // get shader
-        auto& shader = *pass.getShaderVariant();
-        // get pso
+        auto defines = pass.getDefines();
         auto* pso = programLib.getComputePipelineState(
-            pass.getDevice(), pass.getPhaseID(), pass.getProgram(), pass.getDefines(), nullptr);
+            pass.getDevice(), pass.getPhaseID(), pass.getProgram(), defines, nullptr);
         CC_EXPECTS(pso);
         //        auto* perInstanceSet = ctx.perInstanceDescriptorSets.at(vertID);
         // execution

@@ -42,6 +42,9 @@ namespace cc {
 
 class Root;
 struct IProgramInfo;
+namespace render {
+class ProgramProxy;
+} // namespace render
 namespace pipeline {
 class InstancedBuffer;
 } // namespace pipeline
@@ -304,6 +307,8 @@ public:
     virtual void endChangeStatesSilently() {}
 
 private:
+    friend class SubModel;
+    render::ProgramProxy *prepareShaderVariant(const ccstd::vector<IMacroPatch> &patches);
     void buildUniformBlocks(
         const ccstd::vector<IBlockInfo> &blocks,
         const ccstd::vector<int32_t> &blockSizes);
@@ -321,6 +326,7 @@ protected:
     void setState(const gfx::BlendState &bs, const gfx::DepthStencilState &dss, const gfx::RasterizerState &rs, gfx::DescriptorSet *ds);
     void doInit(const IPassInfoFull &info, bool copyDefines = false);
     virtual void syncBatchingScheme();
+    bool prepareForRendering();
 
     // internal resources
     IntrusivePtr<gfx::Buffer> _rootBuffer;
@@ -340,6 +346,7 @@ protected:
     MacroRecord _defines;
     PassPropertyInfoMap _properties;
     IntrusivePtr<gfx::Shader> _shader;
+    IntrusivePtr<render::ProgramProxy> _programVariant;
     gfx::BlendState _blendState{};
     gfx::DepthStencilState _depthStencilState{};
     gfx::RasterizerState _rs{};

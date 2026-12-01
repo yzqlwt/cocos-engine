@@ -23,12 +23,14 @@
 ****************************************************************************/
 
 #include "scene/SubModel.h"
+#include "base/std/container/unordered_set.h"
 #include "core/Root.h"
 #include "core/platform/Debug.h"
 #include "pipeline/Define.h"
 #include "pipeline/InstancedBuffer.h"
 #include "renderer/pipeline/PipelineSceneData.h"
 #include "renderer/pipeline/custom/RenderInterfaceTypes.h"
+#include "renderer/pipeline/custom/RenderingModule.h"
 #include "renderer/pipeline/forward/ForwardPipeline.h"
 #include "scene/Model.h"
 #include "scene/Pass.h"
@@ -80,6 +82,8 @@ SubModel::SubModel() {
 
 const static uint32_t MAX_PASS_COUNT = 8;
 
+SubModel::~SubModel() = default;
+
 void SubModel::update() {
     const auto &passes = *_passes;
     for (Pass *pass : passes) {
@@ -116,7 +120,30 @@ gfx::Shader *SubModel::getShader(uint32_t index) const {
         return nullptr;
     }
 
-    return _shaders[index];
+    auto &shader = _shaders[index];
+    if (!shader && !_programVariants.empty()) {
+        auto *programLib = render::getProgramLibrary();
+        if (programLib) {
+            if (auto *variant = _programVariants[index].get()) {
+                shader = render::materializeProgramVariant(*programLib, _device, *variant);
+            } else {
+                shader = getPass(index)->getShaderVariant(_patches);
+            }
+        }
+    }
+    return shader;
+}
+
+void SubModel::setShaders(const ccstd::vector<IntrusivePtr<gfx::Shader>> &shaders) {
+    _programVariants.clear();
+    _shaders = shaders;
+}
+
+const ccstd::vector<IntrusivePtr<gfx::Shader>> &SubModel::getShaders() const {
+    for (uint32_t i = 0; i < _programVariants.size(); ++i) {
+        getShader(i);
+    }
+    return _shaders;
 }
 
 Pass *SubModel::getPass(uint32_t index) const {
@@ -168,6 +195,7 @@ void SubModel::destroy() {
     _subMesh = nullptr;
     _passes.reset();
     _shaders.clear();
+    _programVariants.clear();
 }
 
 void SubModel::onPipelineStateChanged() {
@@ -190,10 +218,11 @@ void SubModel::onPipelineStateChanged() {
 
     for (Pass *pass : passes) {
         pass->beginChangeStatesSilently();
-        pass->tryCompile(); // force update shaders
+        pass->prepareForRendering();
         pass->endChangeStatesSilently();
     }
     flushPassInfo();
+    refreshNativeInstancedAttributes();
 }
 
 void SubModel::onMacroPatchesStateChanged(const ccstd::vector<IMacroPatch> &patches) {
@@ -209,12 +238,15 @@ void SubModel::onMacroPatchesStateChanged(const ccstd::vector<IMacroPatch> &patc
     _patches = tmp;
     const auto &passes = *_passes;
     if (passes.empty()) return;
-    for (Pass *pass : passes) {
-        pass->beginChangeStatesSilently();
-        pass->tryCompile(); // force update shaders
-        pass->endChangeStatesSilently();
+    if (!render::getProgramLibrary()) {
+        for (Pass *pass : passes) {
+            pass->beginChangeStatesSilently();
+            pass->tryCompile();
+            pass->endChangeStatesSilently();
+        }
     }
     flushPassInfo();
+    refreshNativeInstancedAttributes();
 }
 
 void SubModel::onGeometryChanged() {
@@ -307,13 +339,67 @@ void SubModel::updateInstancedSH(const Float32Array &data, int32_t idx) {
 
 void SubModel::flushPassInfo() {
     const auto &passes = *_passes;
-    if (passes.empty()) return;
-    if (!_shaders.empty()) {
-        _shaders.clear();
-    }
+    _shaders.clear();
     _shaders.resize(passes.size());
-    for (size_t i = 0; i < passes.size(); ++i) {
-        _shaders[i] = passes[i]->getShaderVariant(_patches);
+    _programVariants.clear();
+    if (render::getProgramLibrary()) {
+        _programVariants.reserve(passes.size());
+        for (const auto &pass : passes) {
+            _programVariants.emplace_back(pass->prepareShaderVariant(_patches));
+        }
+    } else {
+        for (size_t i = 0; i < passes.size(); ++i) {
+            _shaders[i] = passes[i]->getShaderVariant(_patches);
+        }
+    }
+}
+
+ccstd::vector<gfx::Attribute> SubModel::collectShaderAttributes() const {
+    ccstd::vector<gfx::Attribute> attributes;
+    ccstd::unordered_set<ccstd::string> attributeNames;
+    for (size_t i = 0; i < _passes->size(); ++i) {
+        const ccstd::vector<gfx::Attribute> *activeAttributes = nullptr;
+        if (!_programVariants.empty()) {
+            if (const auto *variant = _programVariants[i].get()) {
+                activeAttributes = &render::getProgramVariantAttributes(*variant);
+            }
+        } else if (const auto *shader = (*_passes)[i]->getShaderVariant(_patches)) {
+            activeAttributes = &shader->getAttributes();
+        }
+        if (!activeAttributes) {
+            continue;
+        }
+
+        for (const auto &attribute : *activeAttributes) {
+            if (attributeNames.emplace(attribute.name).second) {
+                attributes.push_back(attribute);
+            }
+        }
+    }
+    return attributes;
+}
+
+void SubModel::refreshNativeInstancedAttributes() {
+    if (_programVariants.empty() || !_owner || !_device->hasFeature(gfx::Feature::INSTANCED_ARRAYS)) {
+        return;
+    }
+
+    const auto attributes = collectShaderAttributes();
+    const auto &current = _instancedAttributeBlock.attributes;
+    auto iter = current.begin();
+    for (const auto &attribute : attributes) {
+        if (!attribute.isInstanced) {
+            continue;
+        }
+        if (iter == current.end() || iter->name != attribute.name || iter->format != attribute.format ||
+            iter->isNormalized != attribute.isNormalized || iter->location != attribute.location) {
+            _owner->updateInstancedAttributes(attributes, this);
+            return;
+        }
+        ++iter;
+    }
+    if (iter != current.end()) {
+        _owner->updateInstancedAttributes(attributes, this);
     }
 }
 
