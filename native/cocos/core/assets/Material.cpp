@@ -342,8 +342,15 @@ ccstd::vector<IntrusivePtr<scene::Pass>> Material::createPasses() {
             utils::mergeToMap(defines, passInfo.embeddedMacros.value());
         }
 
-        if (passInfo.switch_.has_value() && defines.find(passInfo.switch_.value()) == defines.end()) {
-            continue;
+        if (passInfo.switch_.has_value()) {
+            const auto toggle = defines.find(passInfo.switch_.value());
+            if (toggle == defines.end()) {
+                continue;
+            }
+            const auto *text = ccstd::get_if<ccstd::string>(&toggle->second);
+            if (text ? text->empty() : !macroRecordAsBool(toggle->second)) {
+                continue;
+            }
         }
 
         auto *pass = ccnew scene::Pass(Root::getInstance());
