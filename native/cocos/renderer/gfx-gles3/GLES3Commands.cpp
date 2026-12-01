@@ -1118,12 +1118,38 @@ bool cmdFuncGLES3CreateProgramByBinary(GLES3Device *device, GLES3GPUShader *gpuS
     ccstd::hash_combine(hash, pipelineLayout->hash);
 
     auto *item = pipelineCache->fetchBinary(gpuShader->name, hash);
-    if (item != nullptr) {
-        GL_CHECK(gpuShader->glProgram = glCreateProgram());
-        GL_CHECK(glProgramBinary(gpuShader->glProgram, item->format, item->data.data(), item->data.size()));
+    if (item == nullptr) {
+        return false;
+    }
+
+    GL_CHECK(gpuShader->glProgram = glCreateProgram());
+    if (!gpuShader->glProgram) {
+        return false;
+    }
+    // A driver may reject an old binary. Handle that error here so Debug can fall back to source.
+    glProgramBinary(gpuShader->glProgram, item->format, item->data.data(), item->data.size());
+    GLint status = GL_FALSE;
+    if (glGetError() == GL_NO_ERROR) {
+        GL_CHECK(glGetProgramiv(gpuShader->glProgram, GL_LINK_STATUS, &status));
+    }
+    if (status == GL_TRUE) {
         return true;
     }
+    GL_CHECK(glDeleteProgram(gpuShader->glProgram));
+    gpuShader->glProgram = 0;
     return false;
+}
+
+static void deleteShaderStages(GLES3GPUShader *gpuShader) {
+    for (auto &stage : gpuShader->gpuStages) {
+        if (stage.glShader) {
+            if (gpuShader->glProgram) {
+                GL_CHECK(glDetachShader(gpuShader->glProgram, stage.glShader));
+            }
+            GL_CHECK(glDeleteShader(stage.glShader));
+            stage.glShader = 0;
+        }
+    }
 }
 
 bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
@@ -1151,11 +1177,17 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
                 break;
             }
             default: {
-                CC_ABORT();
+                CC_LOG_ERROR("Unsupported stage in Shader [%s].", gpuShader->name.c_str());
+                deleteShaderStages(gpuShader);
                 return false;
             }
         }
         GL_CHECK(gpuStage.glShader = glCreateShader(glShaderStage));
+        if (!gpuStage.glShader) {
+            CC_LOG_ERROR("Failed to create %s in Shader [%s].", shaderStageStr.c_str(), gpuShader->name.c_str());
+            deleteShaderStages(gpuShader);
+            return false;
+        }
         uint32_t version = device->constantRegistry()->glMinorVersion ? 310 : 300;
         ccstd::string shaderSource = StringUtil::format("#version %u es\n", version) + gpuStage.source;
         const char *source = shaderSource.c_str();
@@ -1167,20 +1199,23 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
             GLint logSize = 0;
             GL_CHECK(glGetShaderiv(gpuStage.glShader, GL_INFO_LOG_LENGTH, &logSize));
 
-            ++logSize;
-            auto *logs = static_cast<GLchar *>(CC_MALLOC(logSize));
-            GL_CHECK(glGetShaderInfoLog(gpuStage.glShader, logSize, nullptr, logs));
-
             CC_LOG_ERROR("%s in %s compilation failed.", shaderStageStr.c_str(), gpuShader->name.c_str());
-            CC_LOG_ERROR(logs);
-            CC_FREE(logs);
-            GL_CHECK(glDeleteShader(gpuStage.glShader));
-            gpuStage.glShader = 0;
+            if (logSize > 0) {
+                ccstd::vector<GLchar> logs(logSize);
+                GL_CHECK(glGetShaderInfoLog(gpuStage.glShader, logSize, nullptr, logs.data()));
+                CC_LOG_ERROR("%s", logs.data());
+            }
+            deleteShaderStages(gpuShader);
             return false;
         }
     }
 
     GL_CHECK(gpuShader->glProgram = glCreateProgram());
+    if (!gpuShader->glProgram) {
+        CC_LOG_ERROR("Failed to create Program for Shader [%s].", gpuShader->name.c_str());
+        deleteShaderStages(gpuShader);
+        return false;
+    }
 
     // link program
     for (size_t i = 0; i < gpuShader->gpuStages.size(); ++i) {
@@ -1190,36 +1225,30 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
 
     GL_CHECK(glLinkProgram(gpuShader->glProgram));
 
-    // detach & delete immediately
-    for (size_t i = 0; i < gpuShader->gpuStages.size(); ++i) {
-        GLES3GPUShaderStage &gpuStage = gpuShader->gpuStages[i];
-        if (gpuStage.glShader) {
-            GL_CHECK(glDetachShader(gpuShader->glProgram, gpuStage.glShader));
-            GL_CHECK(glDeleteShader(gpuStage.glShader));
-            gpuStage.glShader = 0;
-        }
-    }
+    deleteShaderStages(gpuShader);
 
     GL_CHECK(glGetProgramiv(gpuShader->glProgram, GL_LINK_STATUS, &status));
-    if (status != 1) {
+    if (status != GL_TRUE) {
         CC_LOG_ERROR("Failed to link Shader [%s].", gpuShader->name.c_str());
         GLint logSize = 0;
         GL_CHECK(glGetProgramiv(gpuShader->glProgram, GL_INFO_LOG_LENGTH, &logSize));
-        if (logSize) {
-            ++logSize;
-            auto *logs = static_cast<GLchar *>(CC_MALLOC(logSize));
-            GL_CHECK(glGetProgramInfoLog(gpuShader->glProgram, logSize, nullptr, logs));
-
-            CC_LOG_ERROR(logs);
-            CC_FREE(logs);
-            return false;
+        if (logSize > 0) {
+            ccstd::vector<GLchar> logs(logSize);
+            GL_CHECK(glGetProgramInfoLog(gpuShader->glProgram, logSize, nullptr, logs.data()));
+            CC_LOG_ERROR("%s", logs.data());
         }
+        GL_CHECK(glDeleteProgram(gpuShader->glProgram));
+        gpuShader->glProgram = 0;
+        return false;
     }
 
     auto *cache = device->pipelineCache();
     if (cache != nullptr && gpuShader->hash != INVALID_SHADER_HASH) {
         GLint binaryLength = 0;
         GL_CHECK(glGetProgramiv(gpuShader->glProgram, GL_PROGRAM_BINARY_LENGTH, &binaryLength));
+        if (binaryLength <= 0) {
+            return true;
+        }
         GLsizei length = 0;
         IntrusivePtr<GLES3GPUProgramBinary> binary = ccnew GLES3GPUProgramBinary();
         binary->name = gpuShader->name;
@@ -1227,18 +1256,21 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
         ccstd::hash_combine(binary->hash, pipelineLayout->hash);
         binary->data.resize(binaryLength);
         GL_CHECK(glGetProgramBinary(gpuShader->glProgram, binaryLength, &length, &binary->format, binary->data.data()));
-        cache->addBinary(binary);
+        if (length > 0) {
+            binary->data.resize(length);
+            cache->addBinary(binary);
+        }
     }
     return true;
 }
 
 // NOLINTNEXTLINE(google-readability-function-size, readability-function-size)
-void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
+bool cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
     bool fromBinary = true;
     if (!cmdFuncGLES3CreateProgramByBinary(device, gpuShader, pipelineLayout)) {
         fromBinary = false;
         if (!cmdFuncGLES3CreateProgramBySource(device, gpuShader, pipelineLayout)) {
-            return;
+            return false;
         }
     }
     {
@@ -1493,6 +1525,7 @@ void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GL
             }
         }
     }
+    return true;
 }
 
 void cmdFuncGLES3DestroyShader(GLES3Device *device, GLES3GPUShader *gpuShader) {

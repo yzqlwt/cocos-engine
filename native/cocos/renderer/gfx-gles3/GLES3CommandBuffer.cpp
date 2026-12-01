@@ -266,6 +266,9 @@ void GLES3CommandBuffer::setStencilCompareMask(StencilFace face, uint32_t ref, u
 
 void GLES3CommandBuffer::draw(const DrawInfo &info) {
     CC_PROFILE(GLES3CommandBufferDraw);
+    if (_curGPUPipelineState && _curGPUPipelineState->hasFailedShader()) {
+        return;
+    }
     if (_isStateInvalid) {
         bindStates();
     }
@@ -406,6 +409,10 @@ void GLES3CommandBuffer::execute(CommandBuffer *const *cmdBuffs, uint32_t count)
 }
 
 void GLES3CommandBuffer::bindStates() {
+    if (_curGPUPipelineState && _curGPUPipelineState->hasFailedShader()) {
+        _isStateInvalid = false;
+        return;
+    }
     GLES3CmdBindStates *cmd = _cmdAllocator->bindStatesCmdPool.alloc();
     cmd->gpuPipelineState = _curGPUPipelineState;
     cmd->gpuInputAssembler = _curGPUInputAssember;
@@ -429,6 +436,9 @@ void GLES3CommandBuffer::bindStates() {
 }
 
 void GLES3CommandBuffer::dispatch(const DispatchInfo &info) {
+    if (_curGPUPipelineState && _curGPUPipelineState->hasFailedShader()) {
+        return;
+    }
     if (_isStateInvalid) {
         bindStates();
     }
