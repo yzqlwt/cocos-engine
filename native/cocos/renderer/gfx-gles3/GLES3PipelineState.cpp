@@ -98,8 +98,13 @@ void updateGPUShaderSourceByRenderPass(GLES3GPUShader *gpuShader, GLES3GPURender
 
 void initGpuShader(GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *gpuPipelineLayout, GLES3GPURenderPass *renderPass, uint32_t subpassIndex) {
     updateGPUShaderSourceByRenderPass(gpuShader, renderPass, subpassIndex);
-    cmdFuncGLES3CreateShader(GLES3Device::getInstance(), gpuShader, gpuPipelineLayout);
-    CC_ASSERT(gpuShader->glProgram);
+    if (!cmdFuncGLES3CreateShader(GLES3Device::getInstance(), gpuShader, gpuPipelineLayout)) {
+        gpuShader->programCreationFailed = true;
+#if CC_DEBUG > 0
+        CC_ABORT();
+#endif
+        return;
+    }
 
     // Clear shader source after they're uploaded to GPU
     for (auto &stage : gpuShader->gpuStages) {
@@ -127,7 +132,7 @@ void GLES3PipelineState::doInit(const PipelineStateInfo & /*info*/) {
     _gpuPipelineState->gpuPipelineLayout = static_cast<GLES3PipelineLayout *>(_pipelineLayout)->gpuPipelineLayout();
     _gpuPipelineState->gpuShader = static_cast<GLES3Shader *>(_shader)->gpuShader();
     if (_renderPass) _gpuPipelineState->gpuRenderPass = static_cast<GLES3RenderPass *>(_renderPass)->gpuRenderPass();
-    if (_gpuPipelineState->gpuShader->glProgram == 0) {
+    if (_gpuPipelineState->gpuShader->glProgram == 0 && !_gpuPipelineState->gpuShader->programCreationFailed) {
         initGpuShader(_gpuPipelineState->gpuShader, _gpuPipelineState->gpuPipelineLayout, _gpuPipelineState->gpuRenderPass, _subpass);
     }
 

@@ -1265,12 +1265,12 @@ bool cmdFuncGLES3CreateProgramBySource(GLES3Device *device, GLES3GPUShader *gpuS
 }
 
 // NOLINTNEXTLINE(google-readability-function-size, readability-function-size)
-void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
+bool cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GLES3GPUPipelineLayout *pipelineLayout) {
     bool fromBinary = true;
     if (!cmdFuncGLES3CreateProgramByBinary(device, gpuShader, pipelineLayout)) {
         fromBinary = false;
         if (!cmdFuncGLES3CreateProgramBySource(device, gpuShader, pipelineLayout)) {
-            return;
+            return false;
         }
     }
     {
@@ -1525,6 +1525,7 @@ void cmdFuncGLES3CreateShader(GLES3Device *device, GLES3GPUShader *gpuShader, GL
             }
         }
     }
+    return true;
 }
 
 void cmdFuncGLES3DestroyShader(GLES3Device *device, GLES3GPUShader *gpuShader) {

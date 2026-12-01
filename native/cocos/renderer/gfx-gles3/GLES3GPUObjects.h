@@ -297,6 +297,7 @@ struct GLES3GPUShader {
 
     GLES3GPUShaderStageList gpuStages;
     GLuint glProgram = 0;
+    bool programCreationFailed = false;
     ccstd::hash_t hash = INVALID_SHADER_HASH;
     GLES3GPUInputList glInputs;
     GLES3GPUUniformBufferList glBuffers;
@@ -430,6 +431,8 @@ struct GLES3GPUPipelineLayout {
 };
 
 struct GLES3GPUPipelineState {
+    bool hasFailedShader() const { return gpuShader && gpuShader->programCreationFailed; }
+
     GLenum glPrimitive = GL_TRIANGLES;
     GLES3GPUShader *gpuShader = nullptr;
     RasterizerState rs;

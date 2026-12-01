@@ -94,6 +94,9 @@ void GLES3PrimaryCommandBuffer::endMarker() {
 
 void GLES3PrimaryCommandBuffer::draw(const DrawInfo &info) {
     CC_PROFILE(GLES3PrimaryCommandBufferDraw);
+    if (_curGPUPipelineState && _curGPUPipelineState->hasFailedShader()) {
+        return;
+    }
     if (_isStateInvalid) {
         bindStates();
     }
@@ -232,7 +235,7 @@ void GLES3PrimaryCommandBuffer::execute(CommandBuffer *const *cmdBuffs, uint32_t
 }
 
 void GLES3PrimaryCommandBuffer::bindStates() {
-    if (_curGPUPipelineState) {
+    if (_curGPUPipelineState && !_curGPUPipelineState->hasFailedShader()) {
         ccstd::vector<uint32_t> &dynamicOffsetOffsets = _curGPUPipelineState->gpuPipelineLayout->dynamicOffsetOffsets;
         ccstd::vector<uint32_t> &dynamicOffsets = _curGPUPipelineState->gpuPipelineLayout->dynamicOffsets;
         for (size_t i = 0U, len = dynamicOffsetOffsets.size() - 1; i < len; i++) {
@@ -249,6 +252,9 @@ void GLES3PrimaryCommandBuffer::bindStates() {
 }
 
 void GLES3PrimaryCommandBuffer::dispatch(const DispatchInfo &info) {
+    if (_curGPUPipelineState && _curGPUPipelineState->hasFailedShader()) {
+        return;
+    }
     if (_isStateInvalid) {
         bindStates();
     }
