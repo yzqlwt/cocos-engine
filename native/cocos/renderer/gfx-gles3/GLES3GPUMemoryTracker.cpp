@@ -49,7 +49,6 @@
     #endif
 
     #include "GLES3GPUObjects.h"
-    #include "base/Log.h"
     #include "base/StringUtil.h"
     #include "base/memory/CPUMemDiag.h"
     #include "base/memory/MemoryDiagLog.h"
@@ -959,7 +958,7 @@ struct GLES3GPUMemoryTracker::Impl {
             }
         }
         if (!uuidToAssetPath.empty()) {
-            CC_LOG_INFO("[GPUMemDiag] Loaded %zu asset UUID->path entries from bundle configs", uuidToAssetPath.size());
+            CC_MEM_DIAG_LOG_INFO("Loaded %zu asset UUID->path entries from bundle configs", uuidToAssetPath.size());
         }
     }
 
@@ -1075,10 +1074,10 @@ struct GLES3GPUMemoryTracker::Impl {
                 logFile = std::fopen(logFilePath.c_str(), "ab");
             }
             if (logFile) {
-                CC_LOG_INFO("[GPUMemDiag] JSONL event log opened: %s", logFilePath.c_str());
+                CC_MEM_DIAG_LOG_INFO("JSONL event log opened: %s", logFilePath.c_str());
             } else {
-                CC_LOG_WARNING("[GPUMemDiag] Failed to open JSONL event log at: %s (errno=%d)",
-                               logFilePath.c_str(), errno);
+                CC_MEM_DIAG_LOG_WARNING("Failed to open JSONL event log at: %s (errno=%d)",
+                                        logFilePath.c_str(), errno);
             }
         }
     #else
@@ -1303,15 +1302,15 @@ struct GLES3GPUMemoryTracker::Impl {
         const auto rssAnonDelta = sampleDelta(cur.rssAnonKb, prevProcSnap.rssAnonKb);
         const auto logFrame = static_cast<unsigned long long>(frameIndex);
 
-        CC_LOG_INFO("[GPUMemDiag][GPU] frame=%llu stage=\"%s\" reason=%s | GLES storage estimate=%s (change=%s) | textures=%s renderbuffers=%s buffers=%s | unknown storages=%llu",
-                    logFrame, stage.c_str(), reason, formatSize(logical).c_str(), formatSize(logicalDelta, true).c_str(),
-                    formatSize(textureLogicalBytes).c_str(), formatSize(renderbufferLogicalBytes).c_str(),
-                    formatSize(bufferLogicalBytes).c_str(), static_cast<unsigned long long>(unknownStorages));
+        CC_MEM_DIAG_LOG_INFO("[GPU] frame=%llu stage=\"%s\" reason=%s | GLES storage estimate=%s (change=%s) | textures=%s renderbuffers=%s buffers=%s | unknown storages=%llu",
+                             logFrame, stage.c_str(), reason, formatSize(logical).c_str(), formatSize(logicalDelta, true).c_str(),
+                             formatSize(textureLogicalBytes).c_str(), formatSize(renderbufferLogicalBytes).c_str(),
+                             formatSize(bufferLogicalBytes).c_str(), static_cast<unsigned long long>(unknownStorages));
 #if CC_PLATFORM == CC_PLATFORM_ANDROID
-        CC_LOG_INFO("[GPUMemDiag][PROCESS] frame=%llu stage=\"%s\" | RSS=%s (change=%s) anonymous RSS=%s (change=%s) | HGSL mapped=%s kernel allocation=%s | gralloc mapped=%s",
-                    logFrame, stage.c_str(), formatKiB(cur.vmRssKb).c_str(), formatKiB(rssDelta, true).c_str(),
-                    formatKiB(cur.rssAnonKb).c_str(), formatKiB(rssAnonDelta, true).c_str(),
-                    formatSize(mapped).c_str(), formatSize(kernel).c_str(), formatSize(gralloc).c_str());
+        CC_MEM_DIAG_LOG_INFO("[PROCESS] frame=%llu stage=\"%s\" | RSS=%s (change=%s) anonymous RSS=%s (change=%s) | HGSL mapped=%s kernel allocation=%s | gralloc mapped=%s",
+                             logFrame, stage.c_str(), formatKiB(cur.vmRssKb).c_str(), formatKiB(rssDelta, true).c_str(),
+                             formatKiB(cur.rssAnonKb).c_str(), formatKiB(rssAnonDelta, true).c_str(),
+                             formatSize(mapped).c_str(), formatSize(kernel).c_str(), formatSize(gralloc).c_str());
 #endif
 
         std::ostringstream extra;
@@ -1630,10 +1629,10 @@ void GLES3GPUMemoryTracker::onDeviceInit(const ccstd::string &vendor,
         st.maxLabelLength = maxLen >= 32 ? maxLen : 256;
     }
 
-    CC_LOG_INFO("[GPUMemDiag][START] vendor=\"%s\" renderer=\"%s\" GL=\"%s\" | object labels=%s | CPU allocation tracking=%s | changes compare with the previous sample in each report",
-                vendor.c_str(), renderer.c_str(), version.c_str(),
-                st.objectLabelAvailable ? (st.objectLabelUsesKHR ? "KHR_debug" : "core") : "unavailable",
-                CPUMemDiag::isHookEnabled() ? "on" : "off");
+    CC_MEM_DIAG_LOG_INFO("[START] vendor=\"%s\" renderer=\"%s\" GL=\"%s\" | object labels=%s | CPU allocation tracking=%s | changes compare with the previous sample in each report",
+                         vendor.c_str(), renderer.c_str(), version.c_str(),
+                         st.objectLabelAvailable ? (st.objectLabelUsesKHR ? "KHR_debug" : "core") : "unavailable",
+                         CPUMemDiag::isHookEnabled() ? "on" : "off");
 
     std::ostringstream extra;
     extra << "\"gl_vendor\":"; appendJsonEscaped(extra, vendor);
@@ -1755,9 +1754,9 @@ void GLES3GPUMemoryTracker::onFramePresent() noexcept {
             } else if (waitStatus == GL_TIMEOUT_EXPIRED) {
                 fenceStatus = "timed out";
             }
-            CC_LOG_INFO("[GPUMemDiag][FENCE] frame=%llu stage=\"%s\" | status=%s elapsed=%.2f ms | CPU checkpoint=%s",
-                        static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(), fenceStatus,
-                        static_cast<double>(completeNs - submitNs) / 1000000.0, timedOut ? "skipped" : "recorded");
+            CC_MEM_DIAG_LOG_INFO("[FENCE] frame=%llu stage=\"%s\" | status=%s elapsed=%.2f ms | CPU checkpoint=%s",
+                                 static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(), fenceStatus,
+                                 static_cast<double>(completeNs - submitNs) / 1000000.0, timedOut ? "skipped" : "recorded");
             st.writeProcSampleLocked(curSnap, "fence");
             if (!timedOut) {
                 st.dumpCpuLocked("FENCE", curSnap, false);
@@ -1817,9 +1816,9 @@ void GLES3GPUMemoryTracker::onFramePresent() noexcept {
                 sum.event = "LIVE_SNAPSHOT_SUMMARY";
                 sum.extraJsonFields = &topFields;
                 st.writeEventLocked(sum, true);
-                CC_LOG_INFO("[GPUMemDiag][SNAPSHOT] frame=%llu stage=\"%s\" | storage records=%zu untagged GPU storages=%zu | resource JSONL=%s",
-                            static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(),
-                            st.activeStorages.size(), untagged.size(), st.logFile ? "enabled" : "unavailable");
+                CC_MEM_DIAG_LOG_INFO("[SNAPSHOT] frame=%llu stage=\"%s\" | storage records=%zu untagged GPU storages=%zu | resource JSONL=%s",
+                                     static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(),
+                                     st.activeStorages.size(), untagged.size(), st.logFile ? "enabled" : "unavailable");
             }
             st.writeProcSampleLocked(curSnap, isCpuOnly ? "CPU snapshot" : "GPU + CPU snapshot");
             st.dumpCpuLocked(isCpuOnly ? "CPU_SNAPSHOT" : "GPU_CPU_SNAPSHOT", curSnap, true);
@@ -1835,9 +1834,9 @@ void GLES3GPUMemoryTracker::onFramePresent() noexcept {
             CPUMemDiag::resetBaseline();
             st.lastCpuDumpLiveBytes = CPUMemDiag::getHookedLiveBytes();
             st.lastCpuDumpRssAnonKb = curSnap.rssAnonKb;
-            CC_LOG_INFO("[GPUMemDiag][CPU_BASELINE] frame=%llu stage=\"%s\" | reset comparison baseline | anonymous RSS=%s tracked live=%s",
-                        static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(),
-                        formatKiB(curSnap.rssAnonKb).c_str(), formatSize(st.lastCpuDumpLiveBytes).c_str());
+            CC_MEM_DIAG_LOG_INFO("[CPU_BASELINE] frame=%llu stage=\"%s\" | reset comparison baseline | anonymous RSS=%s tracked live=%s",
+                                 static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(),
+                                 formatKiB(curSnap.rssAnonKb).c_str(), formatSize(st.lastCpuDumpLiveBytes).c_str());
             st.pushATraceCountersLocked();
             return;
         }
@@ -1861,8 +1860,8 @@ void GLES3GPUMemoryTracker::onFramePresent() noexcept {
         f.event = "STAGE_CHANGE";
         f.extraJsonFields = &extraStr;
         st.writeEventLocked(f, true);
-        CC_LOG_INFO("[GPUMemDiag][STAGE] frame=%llu stage=\"%s\"",
-                    static_cast<unsigned long long>(st.frameIndex), st.stage.c_str());
+        CC_MEM_DIAG_LOG_INFO("[STAGE] frame=%llu stage=\"%s\"",
+                             static_cast<unsigned long long>(st.frameIndex), st.stage.c_str());
     }
     #endif
 
@@ -1880,10 +1879,10 @@ void GLES3GPUMemoryTracker::onFramePresent() noexcept {
     st.writeProcSampleLocked(sample, "periodic");
 
     for (const auto &change : st.pendingFrameChanges) {
-        CC_LOG_INFO("[GPUMemDiag][RESOURCE] sample_frame=%llu stage=\"%s\" | %s %s name=\"%s\" | storage change=%s | gl=%s uuid=%s spec=\"%s\"",
-                    static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(), change.action.c_str(),
-                    change.objType.c_str(), change.displayName.c_str(), formatSize(change.deltaLogicalBytes, true).c_str(),
-                    change.glRef.c_str(), change.uuid.c_str(), change.specSummary.c_str());
+        CC_MEM_DIAG_LOG_INFO("[RESOURCE] sample_frame=%llu stage=\"%s\" | %s %s name=\"%s\" | storage change=%s | gl=%s uuid=%s spec=\"%s\"",
+                             static_cast<unsigned long long>(st.frameIndex), st.stage.c_str(), change.action.c_str(),
+                             change.objType.c_str(), change.displayName.c_str(), formatSize(change.deltaLogicalBytes, true).c_str(),
+                             change.glRef.c_str(), change.uuid.c_str(), change.specSummary.c_str());
     }
     st.pendingFrameChanges.clear();
 

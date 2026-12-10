@@ -13,13 +13,13 @@
   - **发包注意**：诊断会引入分配 hook、JSONL 写入和每秒 `/proc` 采样开销，**正式发布前请显式传入 `-DCC_USE_GLES3_GPU_MEM_DIAG=OFF`**。
 - **符号与设备**：保留未 strip 的 `.so`（`dladdr` + `__cxa_demangle` 在运行时解析函数名）可读性最佳；导出应用私有 JSONL 文件需为可调试包（`run-as`）。确认 `adb devices` 显示设备为 `device`。
 
-启动后可在 logcat 确认诊断是否就绪：
+启动后按 Logcat tag `MemoryDiag` 确认诊断是否就绪：
 
 ```bash
-adb logcat -d -s Cocos:I Cocos:W | grep -F '[GPUMemDiag]'
+adb logcat -d -s 'MemoryDiag:I'
 ```
 
-看到 `[GPUMemDiag][START] ... | object labels=... | CPU allocation tracking=on` 和 `JSONL event log opened: ...` 即表示已启用。
+看到 `[START] ... | object labels=... | CPU allocation tracking=on` 和 `JSONL event log opened: ...` 即表示已启用。
 
 ---
 
@@ -61,7 +61,7 @@ python3 record_android_trace \
 | `snapshot:<name>` | 导出 GPU 全量存活资源（`LIVE_SNAPSHOT_ITEM`/`SUMMARY`）+ `FRAME_MEM_REPORT` + 完整 `CPU_TOP_REPORT`（含增长榜与存量榜），trace 留下 `CC_GPU_SNAPSHOT_<name>` | 加载前后对比具体泄露资源或分配栈 |
 | `cpu_snapshot:<name>` | 跳过 GPU 逐资源清单，仅输出 `FRAME_MEM_REPORT` 与完整 `CPU_TOP_REPORT` | 专注排查 Native / V8 增长，减少 JSONL 体积 |
 | `fence:<name>` | 提交 `glFenceSync` + `glFlush` 并等待（超时 2s）GPU 命令完成后采样，输出 `FENCE_CHECKPOINT`、`FRAME_MEM_REPORT` 与 CPU 增长榜，trace 留下 `CC_GPU_FENCE_<name>` | 资源销毁后确认驱动/GPU 是否真正完成回收 |
-| `cpu_baseline:<name>` | 重置 CPU 报告对比起点（不写入 GPU 快照事件），logcat 输出 `[GPUMemDiag][CPU_BASELINE]` | 进入目标关卡或压测前清零 CPU delta 基线 |
+| `cpu_baseline:<name>` | 重置 CPU 报告对比起点（不写入 GPU 快照事件），logcat 输出 `[CPU_BASELINE]` | 进入目标关卡或压测前清零 CPU delta 基线 |
 | `<name>`（普通名） | 仅切换阶段名并记录 `STAGE_CHANGE` 与 `CC_GPU_STAGE_<name>` | 纯粹在时间轴上划分业务阶段 |
 
 **使用约束**：
@@ -102,12 +102,12 @@ adb shell setprop debug.cocos.gpumem.stage fence:after_unload
 ### 实时观察 logcat
 
 ```bash
-adb logcat -v threadtime -s Cocos:I Cocos:W | grep -F '[GPUMemDiag]'
+adb logcat -v threadtime -s 'MemoryDiag:I'
 ```
 
 同一运行中用 `frame` 和 `stage` 对齐各条日志。`GPU` / `PROCESS` 约每秒输出一次，`change=` 为相对**上一条同类报告**的变化量（`n/a` 表示该指标或比较基准不可用）。
 
-| 标签 | 内容与阅读要点 |
+| 消息类别 | 内容与阅读要点 |
 | --- | --- |
 | `START` | 启动时输出一次：GL 厂商/渲染器、`GL_KHR_debug` / `glObjectLabel` 状态、CPU hook 是否开启 |
 | `GPU` | GLES3 逻辑估算总量与增量，按纹理、Renderbuffer、Buffer 拆分，并提示 `unknown storages` 数 |

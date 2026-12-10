@@ -29,7 +29,33 @@
 #include <optional>
 #include <string>
 
+#include "base/Log.h"
+
+#if CC_PLATFORM == CC_PLATFORM_ANDROID
+    #include <android/log.h>
+
+    #define CC_MEM_DIAG_LOG_INFO(...)                                                             \
+        do {                                                                                      \
+            if (::cc::Log::slogLevel >= ::cc::LogLevel::INFO) {                                   \
+                __android_log_print(ANDROID_LOG_INFO, ::cc::memoryDiag::LOGCAT_TAG, __VA_ARGS__); \
+            }                                                                                     \
+        } while (false)
+    #define CC_MEM_DIAG_LOG_WARNING(...)                                                          \
+        do {                                                                                      \
+            if (::cc::Log::slogLevel >= ::cc::LogLevel::WARN) {                                   \
+                __android_log_print(ANDROID_LOG_WARN, ::cc::memoryDiag::LOGCAT_TAG, __VA_ARGS__); \
+            }                                                                                     \
+        } while (false)
+#else
+    #define CC_MEM_DIAG_LOG_INFO(...) CC_LOG_INFO(__VA_ARGS__)
+    #define CC_MEM_DIAG_LOG_WARNING(...) CC_LOG_WARNING(__VA_ARGS__)
+#endif
+
 namespace cc::memoryDiag {
+
+#if CC_PLATFORM == CC_PLATFORM_ANDROID
+inline constexpr char LOGCAT_TAG[] = "MemoryDiag";
+#endif
 
 inline std::string formatSize(std::optional<int64_t> bytes, bool delta = false) {
     if (!bytes) {

@@ -28,7 +28,6 @@
 
 #include "base/memory/MemoryDiagLog.h"
 
-#include <android/log.h>
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <pthread.h>
@@ -854,8 +853,8 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
     const size_t liveLogRows = std::min(topLiveN, maxLogRowsPerRanking);
     const auto logFrame = static_cast<unsigned long long>(frame);
     const char *logStage = stage ? stage : "";
-    __android_log_print(ANDROID_LOG_INFO, "Cocos",
-                        "[GPUMemDiag][CPU] frame=%llu stage=\"%s\" reason=%s | anonymous RSS=%s (change=%s) | native heap=%s tracked live=%s (change=%s, allocations=%lld) | heap minus tracked=%s | tracking metadata=%s buckets=%u dropped allocations=%llu | logcat/JSONL rows: growth=%zu/%zu live=%zu/%zu",
+    __android_log_print(ANDROID_LOG_INFO, memoryDiag::LOGCAT_TAG,
+                        "[CPU] frame=%llu stage=\"%s\" reason=%s | anonymous RSS=%s (change=%s) | native heap=%s tracked live=%s (change=%s, allocations=%lld) | heap minus tracked=%s | tracking metadata=%s buckets=%u dropped allocations=%llu | logcat/JSONL rows: growth=%zu/%zu live=%zu/%zu",
                         logFrame, logStage, reason ? reason : "FRAME",
                         formatKiB(rssAnonKb).c_str(), formatKiB(deltaRssAnonKb, true).c_str(),
                         formatSize(nativeHeapAllocBytes).c_str(), formatSize(hookedLive).c_str(),
@@ -865,15 +864,15 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
                         static_cast<unsigned long long>(getDroppedAllocations()),
                         deltaLogRows, topDeltaN, liveLogRows, topLiveN);
     if (v8.valid) {
-        __android_log_print(ANDROID_LOG_INFO, "Cocos",
-                            "[GPUMemDiag][V8] frame=%llu stage=\"%s\" | heap used=%s capacity=%s physical=%s | external=%s malloced=%s (peak=%s)",
+        __android_log_print(ANDROID_LOG_INFO, memoryDiag::LOGCAT_TAG,
+                            "[V8] frame=%llu stage=\"%s\" | heap used=%s capacity=%s physical=%s | external=%s malloced=%s (peak=%s)",
                             logFrame, logStage, formatSize(v8.usedHeapBytes).c_str(),
                             formatSize(v8.totalHeapBytes).c_str(), formatSize(v8.totalPhysicalBytes).c_str(),
                             formatSize(v8.externalMemoryBytes).c_str(), formatSize(v8.mallocedMemoryBytes).c_str(),
                             formatSize(v8.peakMallocedBytes).c_str());
     } else {
-        __android_log_print(ANDROID_LOG_INFO, "Cocos",
-                            "[GPUMemDiag][V8] frame=%llu stage=\"%s\" | heap statistics unavailable",
+        __android_log_print(ANDROID_LOG_INFO, memoryDiag::LOGCAT_TAG,
+                            "[V8] frame=%llu stage=\"%s\" | heap statistics unavailable",
                             logFrame, logStage);
     }
 
@@ -888,8 +887,8 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
         }
         const std::string stack = formatStack(*b, symCache);
         if (i < deltaLogRows) {
-            __android_log_print(ANDROID_LOG_INFO, "Cocos",
-                                "[GPUMemDiag][CPU_TOP] frame=%llu stage=\"%s\" growth #%zu tag=\"%s\" | change=%s live=%s allocations=%lld peak=%s | stack=[%s]",
+            __android_log_print(ANDROID_LOG_INFO, memoryDiag::LOGCAT_TAG,
+                                "[CPU_TOP] frame=%llu stage=\"%s\" growth #%zu tag=\"%s\" | change=%s live=%s allocations=%lld peak=%s | stack=[%s]",
                                 logFrame, logStage, i + 1, b->tag, formatSize(c.deltaBytes, true).c_str(),
                                 formatSize(c.liveBytes).c_str(), static_cast<long long>(c.liveCount),
                                 formatSize(c.peakBytes).c_str(), stack.c_str());
@@ -919,8 +918,8 @@ void CPUMemDiag::dumpDeltaAndSnapshot(const char *reason,
         }
         const std::string stack = formatStack(*b, symCache);
         if (i < liveLogRows) {
-            __android_log_print(ANDROID_LOG_INFO, "Cocos",
-                                "[GPUMemDiag][CPU_TOP] frame=%llu stage=\"%s\" live #%zu tag=\"%s\" | live=%s allocations=%lld peak=%s | stack=[%s]",
+            __android_log_print(ANDROID_LOG_INFO, memoryDiag::LOGCAT_TAG,
+                                "[CPU_TOP] frame=%llu stage=\"%s\" live #%zu tag=\"%s\" | live=%s allocations=%lld peak=%s | stack=[%s]",
                                 logFrame, logStage, i + 1, b->tag, formatSize(c.liveBytes).c_str(),
                                 static_cast<long long>(c.liveCount), formatSize(c.peakBytes).c_str(), stack.c_str());
         }
